@@ -406,7 +406,11 @@ function createLocalRuntime(connect, timing = {}) {
             // window. A colliding workspace key alone cannot prove local focus.
             try {
               const window = await require('./paired-bots.cjs').focusedWindow(read);
-              if (!window || window.hostId !== 'local' || window.workspaceKey !== id) return undefined;
+              if (window === null) return null;
+              if (!window || window.hostId !== 'local' || local.length !== 1) return undefined;
+              const raw = local[0].worktreeId;
+              const expected = raw.startsWith('folder:') ? raw : 'worktree:' + raw;
+              return window.workspaceKey === expected ? raw : null;
             } catch {
               // Older local-only hosts can lack window.list. Never fall back
               // during a run known to have had pairing enabled.
