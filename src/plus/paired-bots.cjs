@@ -42,6 +42,16 @@ function portrait(host, bot) {
     bot.folderWorkspaceId, bot.id, version])).digest('hex');
 }
 
+// null: focus not published yet. undefined: no unambiguous main window.
+async function focusedWindow(read) {
+  const { windows } = await read('window.list', {}, 1400);
+  const live = windows.filter(w => w.live);
+  if (!live.length) return null;
+  const w = one(live);
+  if (w?.kind !== 'main') return undefined;
+  return w.focused ? w.view?.activeWorkspace ?? null : null;
+}
+
 function createPairedBots({ authorize: allowed, changed, focused, statusOf, currentId, pause, api }) {
   const avatars = createBotAvatarCache();
   const entries = new Map();
@@ -131,6 +141,8 @@ function createPairedBots({ authorize: allowed, changed, focused, statusOf, curr
     lifetime.signal.throwIfAborted();
     const row = one(sessions.filter(r => r.workspaceId === workspaceId));
     if (!row?.onlyChat || row.status === 'offline') return null;
+    const window = await focusedWindow(read);
+    if (window?.hostId !== row.hostId || window.workspaceKey !== workspaceId) return null;
     const { snapshots } = await read('layout.getRemoteSnapshots', {}, 2000);
     const w = snapshots[row.hostId.slice(8)]?.workspaces?.[workspaceId];
     if (w?.worktree !== workspaceId || w.activeTabId !== row.tabId) return null;
@@ -141,6 +153,24 @@ function createPairedBots({ authorize: allowed, changed, focused, statusOf, curr
   return {
     dispose() { lifetime.abort(); changed = null; },
     active,
+    async workspace(id, local, read) {
+      const window = await focusedWindow(read);
+      if (!window) return window;
+      const { hostId, workspaceKey } = window;
+      if (hostId === 'local') {
+        if (local.length > 1) return undefined;
+        const raw = one(local)?.worktreeId;
+        return raw && workspaceKey === (raw.startsWith('folder:') ? raw : 'worktree:' + raw) ? raw : null;
+      }
+      // A paired origin may have no cached layout. Never use it as a local target.
+      if (workspaceKey !== id) return null;
+      if (!hostId?.startsWith('runtime:')) return undefined;
+      const entry = entries.get(hostId.slice(8));
+      const rows = entry?.rows.filter(r => r.workspaceId === id);
+      if (!rows?.length) return null;
+      if (new Set(rows.map(r => r.botId)).size !== 1 || !await resolve({ ...entry, hostId })) return undefined;
+      return JSON.stringify([hostId, id]);
+    },
     merge(data, read) {
       void refresh(read);
       if (error) data.warnings.push(error);
@@ -180,7 +210,7 @@ function createPairedBots({ authorize: allowed, changed, focused, statusOf, curr
         const host = await resolve(row);
         if (!host || signal?.aborted) return fail;
         const fresh = (await load(host, read)).rows.find(r => r.id === row.id);
-        if (!fresh || !await resolve(fresh) || lifetime.signal.aborted || signal?.aborted) return fail;
+        if (!fresh || !await focusedWindow(read) || !await resolve(fresh) || lifetime.signal.aborted || signal?.aborted) return fail;
         // Reveal on this desktop. A remote focus request would switch the other computer.
         const { reveal } = await read('terminal.reveal', {
           executionHostId: fresh.hostId, worktreeId: fresh.workspaceId, tabId: fresh.tabId

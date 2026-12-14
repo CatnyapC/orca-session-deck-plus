@@ -35,6 +35,12 @@ async function fixture(options = {}) {
   };
   f.read = async (method, args) => {
     if (method === 'layout.getRemoteSnapshots') return { snapshots: { [host.id]: view, [other.id]: view } };
+    if (method === 'window.list') {
+      const hostId = f.windowHost ?? f.writes.at(-1)?.[1].executionHostId ?? 'runtime:' + host.id;
+      const view = { activeWorkspace: { hostId, workspaceKey: folder } };
+      const w = { live: true, focused: true, kind: 'main', view };
+      return { windows: f.ambiguous ? [w, { ...w, focused: false }] : [w] };
+    }
     f.writes.push([method, args]);
     return { reveal: { ...args, navigated: true } };
   };
@@ -73,6 +79,13 @@ test('same IDs on two hosts stay distinct, reveal and verify the requested tab o
   assert.equal(await f.paired.active(folder, [a], f.read), a.id);
   assert.equal((await f.paired.open(b, f.read)).exact, true);
   assert.deepEqual(f.writes, [['terminal.reveal', { executionHostId: 'runtime:' + other.id, worktreeId: folder, tabId }]]);
+  f.ambiguous = true;
+  assert.equal((await f.paired.open(b, f.read)).exact, false);
+  assert.equal(f.writes.length, 1);
+  f.ambiguous = false;
+  f.windowHost = a.hostId;
+  assert.equal((await f.paired.open(b, f.read)).exact, false);
+  f.windowHost = b.hostId;
   f.focus = 'wrong';
   assert.equal((await f.paired.open(b, f.read)).exact, false);
   f.focus = folder;

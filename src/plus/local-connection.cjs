@@ -9,7 +9,7 @@ const { createConnection } = require('node:net');
 const { randomUUID } = require('node:crypto');
 const { safePath, localAbsolute } = require('./metadata.cjs');
 
-const reads = new Set(['layout.getRemoteSnapshots', 'worktree.ps', 'session.tabs.listAll', 'session.tabs.list',
+const reads = new Set(['window.list', 'layout.getRemoteSnapshots', 'worktree.ps', 'session.tabs.listAll', 'session.tabs.list',
   'agentActivity.orchestration', 'agentActivity.marks', 'bots.list', 'bots.chats', 'agent.show', 'bots.avatar.read', 'terminal.resolvePane']);
 const writes = new Set(['terminal.reveal', 'worktree.activate', 'session.tabs.activate', 'agentSession.reveal', 'bots.chats.open', 'agentActivity.setRead']);
 const fail = () => Object.assign(new Error('Local Orca session unavailable.'), { code: 'local_unavailable' });

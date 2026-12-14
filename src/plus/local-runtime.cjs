@@ -390,17 +390,16 @@ function createLocalRuntime(connect, timing = {}) {
           w.botHome === home.botHome && w.bot === home.bot &&
           (row.tabOnly || w.agents?.filter(agent => agent.paneKey === row.paneKey).length === 1);
       };
+      // Paired Bots live in folders. Keep checking the host until the switch is confirmed.
+      let checkWindow = false;
       const activeWorkspace = async ps => {
         if (timing.focused) {
           const id = await timing.focused(signal);
           if (!id) return null;
-          const local = matchingWorkspaces(ps, id);
-          if (local.length) return local.length === 1 ? local[0].worktreeId : undefined;
-          if (!paired) return undefined;
-          // A paired origin is absent from local ps. It can never confirm a local target.
-          const { snapshots } = await read('layout.getRemoteSnapshots', {}, 2000);
-          const hosts = Object.keys(snapshots).filter(h => snapshots[h].workspaces?.[id]?.worktree === id);
-          return hosts.length === 1 ? JSON.stringify([hosts[0], id]) : undefined;
+          const local = matchingWorkspaces(ps, id).filter(w => w.hostId === 'local');
+          checkWindow ||= id.startsWith('folder:');
+          if (paired && checkWindow) return paired.workspace(id, local, read);
+          return local.length === 1 ? local[0].worktreeId : undefined;
         }
         const active = ps.worktrees.filter(workspace => workspace.isActive);
         return active.length === 1 ? active[0].worktreeId : null;
@@ -425,7 +424,13 @@ function createLocalRuntime(connect, timing = {}) {
           return failure('Bot or chat identity changed since this row was listed; refresh before retrying.');
         botProof = { id: bots[0].id, name: bots[0].name, root: bare(shown.orcaSessionId) };
       }
-      const origin = await activeWorkspace(inv);
+      let origin = await activeWorkspace(inv);
+      for (let i = 0; paired && timing.focused && origin === null && i < 8; i++) {
+        await pause(signal);
+        if (cancelled()) return cancelledResult();
+        origin = await activeWorkspace(inv);
+      }
+      if (paired && timing.focused && origin === null) return failure('Workspace focus is not ready. Focus Orca and retry.');
       if (origin === undefined) return failure('Focused workspace is ambiguous or missing. Refresh before retrying.');
       if (origin !== row.workspaceId && !row.botHome) {
         if (cancelled()) return cancelledResult();
