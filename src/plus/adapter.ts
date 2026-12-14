@@ -6,6 +6,7 @@ import { createLocalRuntime, type LocalRuntime } from "./local-runtime.cjs";
 
 export interface PlusDeckAdapter extends DeckAdapter {
   open(row: Session, signal: AbortSignal, clickedAt?: number): Promise<Navigation>;
+  onRemoteChange?(callback: () => void): void;
   avatar?(row: Session): Promise<string | null>;
 }
 export function createPlusAdapter(orca: OrcaWorkerApi, overrides: { runtime?: LocalRuntime } = {}): PlusDeckAdapter {
@@ -24,13 +25,15 @@ export function createPlusAdapter(orca: OrcaWorkerApi, overrides: { runtime?: Lo
   };
   const terminal = createDirectoryAdapter(orca);
   return {
+    onRemoteChange: native.onRemoteChange,
     async inventory() {
       requireRead();
       const data = await native.inventory();
       const context = await orca.host.call("workspace.readContext").catch(() => null);
       requireRead();
       // Cached panel clicks must not rebind across a replaced runtime, tab or Bot target.
-      const ids = new Map(data.sessions.map(row => [row.id, "ordinaryTarget" in row && row.ordinaryTarget === true
+      const ids = new Map(data.sessions.map(row => [row.id, row.hostId?.startsWith("runtime:") ? row.id
+        : "ordinaryTarget" in row && row.ordinaryTarget === true
         ? JSON.stringify(["plus/ordinary", row.runtimeId, row.workspaceId, row.provider, row.sessionId,
           ...("workspaceInstance" in row ? [row.workspaceInstance] : [])])
         : JSON.stringify([

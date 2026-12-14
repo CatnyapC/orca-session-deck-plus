@@ -1,6 +1,6 @@
 // Narrow Windows adapter for the installed Orca local runtime. Mirrors Orca's
 // runtime-rpc-socket-metadata, runtime-bootstrap and CLI connection/transport.
-// This worker never opens a network socket, launches a shell, or exposes an RPC
+// This adapter never opens a network socket, launches a shell, or exposes an RPC
 // dispatcher to the panel. Existing authenticated desktop owner session only.
 'use strict';
 const fs = require('node:fs');
@@ -9,9 +9,9 @@ const { createConnection } = require('node:net');
 const { randomUUID } = require('node:crypto');
 const { safePath, localAbsolute } = require('./metadata.cjs');
 
-const reads = new Set(['worktree.ps', 'session.tabs.listAll', 'session.tabs.list',
+const reads = new Set(['layout.getRemoteSnapshots', 'worktree.ps', 'session.tabs.listAll', 'session.tabs.list',
   'agentActivity.orchestration', 'agentActivity.marks', 'bots.list', 'bots.chats', 'agent.show', 'bots.avatar.read', 'terminal.resolvePane']);
-const writes = new Set(['worktree.activate', 'session.tabs.activate', 'agentSession.reveal', 'bots.chats.open', 'agentActivity.setRead']);
+const writes = new Set(['terminal.reveal', 'worktree.activate', 'session.tabs.activate', 'agentSession.reveal', 'bots.chats.open', 'agentActivity.setRead']);
 const fail = () => Object.assign(new Error('Local Orca session unavailable.'), { code: 'local_unavailable' });
 function endpointFor(meta) {
   if (!meta || typeof meta.runtimeId !== 'string' || !/^[\w-]{4,128}$/.test(meta.runtimeId) ||

@@ -285,7 +285,7 @@ function render() {
     light.button.classList.toggle("bot-light", isBot);
     // Inventory and the local avatar layout arrive independently. Reconcile the
     // image even when this lamp already exists (including late layout/refresh).
-    const sources = new Set(botLayout.filter(bot => bot.homeWorkspaceId === row.workspaceId)
+    const sources = new Set(botLayout.filter(bot => row.hostId === "local" && bot.homeWorkspaceId === row.workspaceId)
       .map(bot => botAvatar(bot.avatar)).filter((source): source is string => !!source));
     const automatic = isBot ? automaticAvatar(row, () => { if (!panelClosed) render(); }) : null;
     const manual = isBot && row.status !== "offline" && sources.size === 1 ? [...sources][0] : null;
@@ -305,11 +305,12 @@ function render() {
     light.row = row;
     markCurrent(light);
     light.label.textContent = lightTitle(row);
+    if (row.remoteLabel) light.label.dataset.origin = row.remoteLabel; else delete light.label.dataset.origin;
     light.button.classList.toggle("bot-home-chat", isBot && row.botHomeChat === true && !!row.botName);
     light.button.dataset.state = row.botNeedsYou ? "waiting" : row.status;
     light.button.dataset.unread = row.unread === true ? "true" : row.unread === false ? "false" : "unknown";
     light.button.dataset.id = row.id;
-    light.button.setAttribute("aria-label", `${lightTitle(row)} — ${row.botNeedsYou ? (row.status === "working" ? "Needs you · Working" : "Needs you") : statusLabel[row.status]}${row.unread === true ? " · Unread" : row.unread === false ? " · Read" : " · Unread unknown"}`);
+    light.button.setAttribute("aria-label", `${row.remoteLabel ? row.remoteLabel + " · " : ""}${lightTitle(row)} — ${row.botNeedsYou ? (row.status === "working" ? "Needs you · Working" : "Needs you") : statusLabel[row.status]}${row.unread === true ? " · Unread" : row.unread === false ? " · Read" : " · Unread unknown"}`);
     if (row.status === "offline") light.button.setAttribute("aria-disabled", "true");
     else light.button.removeAttribute("aria-disabled");
   }

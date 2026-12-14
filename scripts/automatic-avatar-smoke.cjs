@@ -53,7 +53,15 @@ const row = { id:'fixture-bot',botHome:true,botHomeChat:true,botName:'Fixture',t
     assert.equal(staticImages,0);
     assert.ok(missingLocal > 0);
     await page.evaluate(()=> {
-      window.fixture.sessions[0] = {...window.fixture.sessions[0],status:'offline'};
+      const remote = { ...window.fixture.sessions[0], hostId:'runtime:paired', id:'remote' };
+      window.fixture.sessions.push(remote, { ...remote, id:'remote-side', sessionId:'other' },
+        { ...remote, id:'no-image', botAvatarKey:undefined });
+      window.postFixture(window.fixture);
+    });
+    await page.waitForFunction(()=>document.querySelectorAll('#bot-deck img').length === 3);
+    assert.deepEqual(await page.evaluate(()=>window.avatarIds),[row.id,'remote']);
+    await page.evaluate(()=> {
+      window.fixture.sessions = window.fixture.sessions.map(r=>({...r,status:'offline'}));
       window.postFixture(window.fixture);
     });
     await page.waitForFunction(()=>!document.querySelector('#bot-deck img'));

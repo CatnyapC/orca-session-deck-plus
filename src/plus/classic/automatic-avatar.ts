@@ -13,9 +13,10 @@ const MAX_SOURCE = 874_000;
 const RETRY_MS = [1000, 3000];
 
 function identity(row: Session) {
-  if (!row.runtimeId || row.hostId !== "local" || row.status === "offline" || !("botAvatarKey" in row) ||
+  const paired = row.hostId?.startsWith("runtime:");
+  if (!row.runtimeId || (!paired && row.hostId !== "local") || row.status === "offline" || !("botAvatarKey" in row) ||
       typeof row.botAvatarKey !== "string" || !/^[a-f0-9]{64}$/.test(row.botAvatarKey)) return null;
-  return { key: row.botAvatarKey, id: JSON.stringify([row.id, row.runtimeId, row.workspaceId, row.sessionId, row.botAvatarKey]) };
+  return { key: row.botAvatarKey, id: paired ? row.botAvatarKey : JSON.stringify([row.id, row.runtimeId, row.workspaceId, row.sessionId, row.botAvatarKey]) };
 }
 
 // Drop the entry itself so even a late response after offline → online cannot
@@ -50,7 +51,7 @@ export function automaticAvatar(row: Session, repaint: () => void): string | nul
       if (cached.get(id) !== entry) return;
       const src = result?.src;
       const source = typeof src === "string" && src.length <= MAX_SOURCE &&
-        /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(src) ? src : null;
+        /^data:image\/(?:png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(src) ? src : null;
       const delay = RETRY_MS[entry.retries];
       if (result?.retry === true && src === null && delay !== undefined) {
         entry.retries++;

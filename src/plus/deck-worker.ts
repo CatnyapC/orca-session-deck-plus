@@ -259,6 +259,7 @@ export function createDeckWorker(createAdapter: (orca: OrcaWorkerApi) => PlusDec
       }));
     }
     // Repair missed events/closed tabs. This is not a UI clock timer.
+    adapter.onRemoteChange?.(scheduleRefresh);
     const interval = setInterval(scheduleRefresh, 30_000);
     scheduleRefresh();
     stop = () => {

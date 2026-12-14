@@ -7,9 +7,9 @@ export function inactiveBotRows(rows: Session[], links: Relation[], window: stri
   if (threshold === null) return new Set();
   const result = new Set<string>();
   const groups = new Map<string, Session[]>();
-  for (const row of rows) if (row.botHome && row.botId) groups.set(row.botId, [...(groups.get(row.botId) || []), row]);
+  for (const row of rows) if (row.botHome && row.botId) { const key = JSON.stringify([row.hostId, row.botId]); groups.set(key, [...(groups.get(key) || []), row]); }
   for (const bots of groups.values()) {
-    if (rows.some(row => row.botHome && bots.some(bot => bot.workspaceId === row.workspaceId) && !row.botId)) continue;
+    if (rows.some(row => row.botHome && bots.some(bot => bot.hostId === row.hostId && bot.workspaceId === row.workspaceId) && !row.botId)) continue;
     const attached = new Set(bots.map(row => row.id));
     let changed = true;
     while (changed) {

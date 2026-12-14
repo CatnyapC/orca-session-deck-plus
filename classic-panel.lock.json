@@ -3,12 +3,12 @@
   "privateOverlaySha256": "af90de2f42f36af758f65a533c259632250ccae3dc106f180d73cd692395f721",
   "files": {
     "bot-layout.ts": "2a1fc3e48510195256582a113cb20fc0c17ec3e89240775254b53f899c718382",
-    "dots.css": "83ff92bd5fade9e9188a4b8241a27bb58729b6365c7df0e1c35e9d33ba25310d",
+    "dots.css": "347ee833d7c20436cd899e6e0bd6a0d53c6c0fbef722e939f08ae5a32f2b75c8",
     "dots.html": "de2d5f265508a402836b63cb9e58223c738cd223dcdf1cd4c7834764d40053b0",
-    "dots.ts": "39bdd3d0c2306050c44cff31432aeb60b7a4a39b43046ebea0a68aae4e897a06",
-    "inventory-view.ts": "2e765cd8cdd069a8bad1aa16e5eae0b68d747ec53a0405e1d5cc07806ee41d4d",
+    "dots.ts": "fbe998d7547c698841a6e587f4d17bb9dd1130339930ecf5ab4fb0a6b8b2619d",
+    "inventory-view.ts": "836930b3220756d778ebcca2cbc18ce2aa8ee4e0c3f99af7fdc003297715026d",
     "light-visuals.ts": "fc171b48670ccb104f91ced3c2844af96e0586d675e0542c8ec09fe269f90b0b",
     "model.ts": "e7a4a742e936540863eb77dd997bfe54256990fd465ffca6ddd5ad85fedd06a2",
-    "inactive-bots.ts": "528b3faa7837a3f3548687f952ef0842e4bee1473b2d7c23a114d7a914fa3379"
+    "inactive-bots.ts": "dfab5f4628b0c3ccea38f3b1d511c09eeb9037048f3a76fdea19d284231c6a0d"
   }
 }

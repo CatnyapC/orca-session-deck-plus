@@ -24,7 +24,9 @@ function render(name, source) {
     'Time range for completed sessions and inactive bots',
     'Per session: last message, then status or creation time. No time? Choose All. Working, Waiting and Needs You bypass time limits.');
   if (name === 'dots.css') return replaceOne(source, '.light-button { --light:',
-    '.light-button { user-select: none; --light:');
+    '.light-button { user-select: none; --light:') +
+    '\n.session-name[data-origin] { text-align: left; line-height: 14px; }\n' +
+    '.session-name[data-origin]::before { content: attr(data-origin); display: block; font-size: 10px; opacity: .8; overflow: hidden; text-overflow: ellipsis; }\n';
   if (name === 'bot-layout.ts') {
     source = replaceOne(source, '  if (row.terminalId || row.titleExact) return row;',
       '  if (row.terminalId || ("terminalPane" in row && row.terminalPane === true) || row.titleExact) return row;');
@@ -38,6 +40,9 @@ function render(name, source) {
     return source.slice(0, start) + 'export { DEFAULT_CONTROLS, readControls } from "../../filter-settings";\n' + source.slice(end);
   }
   if (name === 'inactive-bots.ts') {
+    source = replaceOne(source, 'groups.set(row.botId, [...(groups.get(row.botId) || []), row]);',
+      '{ const key = JSON.stringify([row.hostId, row.botId]); groups.set(key, [...(groups.get(key) || []), row]); }');
+    source = replaceOne(source, 'bots.some(bot => bot.workspaceId === row.workspaceId)', 'bots.some(bot => bot.hostId === row.hostId && bot.workspaceId === row.workspaceId)');
     source = 'import { timeRangeStart } from "../../filter-settings";\n' + source;
     const start = source.indexOf('  let threshold: number;');
     const end = source.indexOf('  const result = new Set<string>();', start);
@@ -50,6 +55,7 @@ function render(name, source) {
     if (start < 0 || end <= start) throw Error('Classic visibility source drift.');
     return source.slice(0, start) + 'export { visibleSessions } from "./session-window";\n' + source.slice(end);
   }
+  if (name === 'inventory-view.ts') return replaceOne(source, 'Local open / observed sessions; excludes saved Bot history.', 'Local sessions and paired Bot chats. Saved history excluded.');
   if (name !== 'dots.ts') return source;
   source = 'import { automaticAvatar, reconcileAvatars } from "./automatic-avatar";\n' + source;
   source = replaceOne(source, '  const ids = new Set(rows.map(row => row.id));',
@@ -64,6 +70,11 @@ function render(name, source) {
     'document.addEventListener("visibilitychange", readCurrentSession);');
   source = replaceOne(source, '  clearInterval(currentTimer);',
     '  reconcileAvatars([]);\n  clearInterval(currentTimer);\n  clearInterval(windowTimer);\n  document.removeEventListener("visibilitychange", updateWindow);');
+  source = replaceOne(source, '    light.label.textContent = lightTitle(row);',
+    '    light.label.textContent = lightTitle(row);\n    if (row.remoteLabel) light.label.dataset.origin = row.remoteLabel; else delete light.label.dataset.origin;');
+  source = replaceOne(source, 'setAttribute("aria-label", `${lightTitle(row)} —',
+    'setAttribute("aria-label", `${row.remoteLabel ? row.remoteLabel + " · " : ""}${lightTitle(row)} —');
+  source = replaceOne(source, 'botLayout.filter(bot => bot.homeWorkspaceId === row.workspaceId)', 'botLayout.filter(bot => row.hostId === "local" && bot.homeWorkspaceId === row.workspaceId)');
   source = replaceOne(source, '    const source = isBot && sources.size === 1 ? [...sources][0] : null;',
     '    const automatic = isBot ? automaticAvatar(row, () => { if (!panelClosed) render(); }) : null;\n' +
     '    const manual = isBot && row.status !== "offline" && sources.size === 1 ? [...sources][0] : null;\n' +

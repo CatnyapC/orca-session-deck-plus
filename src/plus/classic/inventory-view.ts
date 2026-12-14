@@ -20,7 +20,7 @@ export function inventoryView(snapshot: Snapshot, shown: number, matching: numbe
         ["Unread", coverage.unreadUnknown ? `${coverage.unreadUnknown} unknown` : "Known for all sessions"],
       ] : []),
       ["Connections", `${connections} verified in this view`],
-      ["Scope", "Local open / observed sessions; excludes saved Bot history."],
+      ["Scope", "Local sessions and paired Bot chats. Saved history excluded."],
     ],
   };
 }

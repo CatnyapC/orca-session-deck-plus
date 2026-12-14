@@ -30,6 +30,10 @@ async function navigate(mode) {
         { worktreeId: 'other', hostId: 'remote', isActive: true, agents: [] }] };
       case 'session.tabs.listAll': return { snapshots: [snapshot(), { worktree: 'work-a', tabs: [tab('first')] }] };
       case 'agentActivity.orchestration': case 'agentActivity.marks': return {};
+      case 'layout.getRemoteSnapshots': {
+        const view = { workspaces: { remote: { worktree: 'remote' } } };
+        return { snapshots: mode === 'ambiguous' ? { a: view, b: view } : { a: view } };
+      }
       case 'bots.list': return { bots: [] };
       case 'session.tabs.list': {
         assert.equal(params.worktree, selector);
@@ -61,7 +65,7 @@ async function navigate(mode) {
       return true;
     },
     focused: async () => {
-      if (!requested || clock < 7000) return 'identity:a';
+      if (!requested || clock < 7000) return ['paired', 'ambiguous'].includes(mode) ? 'remote' : 'identity:a';
       if (mode === 'cancel') controller.abort();
       if (mode === 'late') clock += 3000;
       if (mode === 'never') return undefined;
@@ -81,6 +85,8 @@ async function navigate(mode) {
 
 test('unknown same-title chats: wait for desktop focus beyond six seconds despite stale per-host active bits', async () => {
   assert.deepEqual(await navigate('git'), { exact: true, effects: ['switch', 'activate'] });
+  assert.deepEqual(await navigate('paired'), { exact: true, effects: ['switch', 'activate'] });
+  assert.deepEqual(await navigate('ambiguous'), { exact: false, effects: [] });
   assert.deepEqual(await navigate('folder'), { exact: true, effects: ['folder', 'activate'] });
 });
 
