@@ -93,7 +93,7 @@ function createPairedBots({ authorize: allowed, changed, focused, statusOf, curr
           id: JSON.stringify(['plus/paired', host.id, host.pairingRevision, host.runtimeId, bot.id, w.worktreeId, sid, agent.paneKey]),
           source: 'orca', hostId: 'runtime:' + host.id, runtimeId: host.runtimeId, pairingRevision: host.pairingRevision,
           workspaceId: w.worktreeId, workspace: name, botHome: true, botId: bot.id, botName: name, pausedBot: bot.paused === true,
-          botAvatarKey, remoteLabel: name, titleExact: true,
+          botAvatarKey, remoteLabel: name, onlyChat: !ps.truncated && w.agents.length === 1, titleExact: true,
           title: clean(tab?.customTitle || tab?.title || agent.conversationName) || sid.slice(0, 8),
           provider: clean(agent.agentType) || 'agent', sessionId: sid, terminalId: null, tabId, navigation: 'bot',
           stateChangedAt: Number(agent.stateStartedAt) || 0, status: statusOf(agent),
@@ -126,16 +126,17 @@ function createPairedBots({ authorize: allowed, changed, focused, statusOf, curr
       changed?.();
     } finally { busy = false; next = Date.now() + 12000; }
   }
+  // Orca can update caller navigation without switching the visible chat.
   async function active(workspaceId, sessions, read) {
     lifetime.signal.throwIfAborted();
-    const matches = sessions.filter(r => r.workspaceId === workspaceId);
-    if (new Set(matches.map(r => r.hostId)).size !== 1) return null;
+    const row = one(sessions.filter(r => r.workspaceId === workspaceId));
+    if (!row?.onlyChat || row.status === 'offline') return null;
     const { snapshots } = await read('layout.getRemoteSnapshots', {}, 2000);
-    const w = snapshots[matches[0].hostId.slice(8)]?.workspaces?.[workspaceId];
-    if (w?.worktree !== workspaceId) return null;
-    const tab = one(w.tabs.filter(t => t.isActive && t.type === 'agent-session'));
-    if (tab?.id !== w.activeTabId) return null;
-    return tab && one(matches.filter(r => r.tabId === tab.id && r.sessionId === tab.sessionId && r.status !== 'offline'))?.id;
+    const w = snapshots[row.hostId.slice(8)]?.workspaces?.[workspaceId];
+    if (w?.worktree !== workspaceId || w.activeTabId !== row.tabId) return null;
+    const tab = one(w.tabs);
+    return tab?.isActive && tab.type === 'agent-session' && tab.id === row.tabId &&
+      tab.sessionId === row.sessionId ? row.id : null;
   }
   return {
     dispose() { lifetime.abort(); changed = null; },
@@ -186,12 +187,14 @@ function createPairedBots({ authorize: allowed, changed, focused, statusOf, curr
         }, 3000);
         if (!reveal?.navigated || reveal.executionHostId !== fresh.hostId ||
             reveal.worktreeId !== fresh.workspaceId || reveal.tabId !== fresh.tabId) return fail;
-        for (let i = 0; i < 24 && !lifetime.signal.aborted && !signal?.aborted; i++) {
+        for (let i = 0; fresh.onlyChat && i < 24 && !signal?.aborted; i++) {
           await pause(signal);
+          if (signal?.aborted || lifetime.signal.aborted) return fail;
           if (await active(fresh.workspaceId, [fresh], read) === fresh.id &&
               await focused(signal) === fresh.workspaceId && await resolve(fresh) && !signal?.aborted)
             return { ok: true, exact: true, message: 'Selected ' + fresh.remoteLabel + ' · ' + fresh.title };
         }
+        return { ok: false, exact: false, message: 'Chat selection unconfirmed. Check the Orca sidebar for “' + fresh.title + '”.' };
       } catch { /* Do not expose transport errors to the panel. */ }
       return fail;
     }

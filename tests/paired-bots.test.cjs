@@ -16,7 +16,7 @@ async function fixture(options = {}) {
   const bot = { name: home.bot, id: uid(6), folderWorkspaceId: uid(5), hostId: 'local', avatar: options.avatar || 'upload:icon', avatarRevision: 1 };
   const tab = { id: tabId, sessionId: sid, type: 'agent-session', title: 'Topic', isActive: true };
   const view = { workspaces: { [folder]: { worktree: folder, tabs: [tab], activeTabId: tabId } } };
-  const f = { bot, tab, hosts: [host, other], allowed: true, writes: [], focus: folder, ...options };
+  const f = { bot, tab, view, home, hosts: [host, other], allowed: true, writes: [], focus: folder, ...options };
   const api = {
     list: async () => f.hosts,
     mascot: id => 'builtin:' + id,
@@ -25,7 +25,7 @@ async function fixture(options = {}) {
         if (id === f.offline) throw Error('private');
         const _meta = { runtimeId: f.runtime || host.runtimeId };
         if (method === 'bots.list') return { _meta, result: { bots: [bot] } };
-        if (method === 'worktree.ps') return { _meta, result: { worktrees: [home, { ...home, botHome: false }] } };
+        if (method === 'worktree.ps') return { _meta, result: { worktrees: [f.home, { ...home, botHome: false }] } };
         assert.equal(method, 'bots.avatar.read');
         assert.deepEqual(params, { botId: bot.id });
         if (f.rotate) bot.avatarRevision++;
@@ -78,6 +78,26 @@ test('same IDs on two hosts stay distinct, reveal and verify the requested tab o
   f.focus = folder;
   f.tab.sessionId = uid(7);
   assert.equal((await f.paired.open(b, f.read)).exact, false);
+});
+
+test('a stale active tab cannot confirm a click or highlight a multi-chat Bot', async () => {
+  const f = await fixture();
+  const [row] = f.rows;
+  const second = { ...agent, orcaSessionId: uid(8), paneKey: 'structured-agent-session-' + uid(8) + ':pane' };
+  // The desktop still reports one tab even though another chat opened before the click.
+  f.home = { ...home, agents: [agent, second] };
+  const result = await f.paired.open(row, f.read);
+  assert.equal(result.ok, false);
+  assert.equal(result.exact, false);
+  assert.match(result.message, /sidebar.*Topic/);
+  assert.deepEqual(f.writes, [['terminal.reveal', { executionHostId: 'runtime:' + host.id, worktreeId: folder, tabId }]]);
+  const multi = await fixture({ home: f.home });
+  assert.equal(await multi.paired.active(folder, [multi.rows[0]], multi.read), null);
+  // Conversely the live inventory may omit another open tab.
+  f.home = home;
+  f.view.workspaces[folder].tabs.push({ id: 'other', type: 'terminal' });
+  assert.equal(await f.paired.active(folder, [row], f.read), null);
+  assert.equal((await f.paired.open(row, f.read)).exact, false);
 });
 
 test('stale pairing, runtime, workspace, permissions or cancellation prevent navigation', async () => {
