@@ -43,7 +43,22 @@ change("          error: `Session inventory unavailable (${deckErrorCode(error)}
 change("            message: \"Session is missing or offline. Refresh before retrying.\",",
   "            message: fresh.error ?? \"Session is missing or offline. Refresh before retrying.\",");
 change("    orca.panels.handle(\"deck.active\", async () => {",
-  "    orca.panels.handle(\"deck.avatar\", async ({ id }, { signal }) => {\n      if (disposed || signal.aborted || snapshot.error || !adapter.avatar) return { src: null };\n      const row = snapshot.sessions.find(candidate => candidate.id === id && candidate.status !== \"offline\");\n      if (!row || !(\"botAvatarKey\" in row) || typeof row.botAvatarKey !== \"string\") return { src: null };\n      try {\n        const src = await adapter.avatar(row);\n        return { src: !disposed && !signal.aborted && !snapshot.error &&\n          snapshot.sessions.some(candidate => candidate.id === row.id && candidate.status !== \"offline\" &&\n            \"botAvatarKey\" in candidate && candidate.botAvatarKey === row.botAvatarKey) ? src : null };\n      } catch {\n        return { src: null };\n      }\n    });\n    orca.panels.handle(\"deck.active\", async () => {");
+  `    orca.panels.handle("deck.avatar", async ({ id, key }, { signal }) => {
+      const current = () => !disposed && !signal.aborted && !snapshot.error &&
+        orca.grantedCapabilities.includes("agent:read") && orca.grantedCapabilities.includes("workspace:read") &&
+        snapshot.sessions.find(candidate => candidate.id === id && candidate.status !== "offline" &&
+          "botAvatarKey" in candidate && typeof key === "string" && candidate.botAvatarKey === key);
+      const row = current();
+      if (!row || !adapter.avatar) return { src: null };
+      try {
+        const src = await adapter.avatar(row);
+        if (!current()) return { src: null };
+        return src === "retry" ? { src: null, retry: true } : { src };
+      } catch {
+        return { src: null };
+      }
+    });
+    orca.panels.handle("deck.active", async () => {`);
 const dest = here('../src/plus/deck-worker.ts');
 change('      const c = counts(snapshot.sessions);',
   '      const c = counts(snapshot.sessions);\n' +

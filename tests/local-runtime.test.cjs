@@ -381,6 +381,58 @@ test('local canonical Bot portrait uses only the owner avatar RPC, deduplicated 
   assert.equal(assets,3);
 });
 
+test('portrait reads span atomic inventory swaps but not replacement, missing proof or revoked grants', async () => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+  const bot = {id:'fixture', hostId:'local', folderWorkspaceId:'demo', name:'Fixture', avatar:'upload:one', avatarRevision:1};
+  const home = {...workspace, botHome:true, bot:bot.name, worktreeInstanceId:'one'};
+  let allowed = true, fail = false, missing = false, hold, duringRead;
+  const runtime = createLocalRuntime(async () => ({metadata:{runtimeId:'local'},read:async method => {
+    switch (method) {
+      case 'worktree.ps': await hold; return {worktrees:[home]};
+      case 'session.tabs.listAll': return tabs;
+      case 'bots.list': return {bots:[bot]};
+      case 'bots.chats': return {bot:bot.name,chats:[{id:'root',home:true,closed:false}]};
+      case 'agent.show': return missing ? {} : {kind:'chat',orcaSessionId:'root',places:[{hostId:'local',worktreeId:home.worktreeId,paneKey:pane}]};
+      case 'bots.avatar.read':
+        await duringRead?.();
+        if (fail) throw Object.assign(new Error('synthetic'), {code:'local_unavailable'});
+        return {png};
+      default: return {};
+    }
+  }}), {authorize:async () => allowed});
+  const refresh = async () => (await runtime.inventory()).sessions[0];
+  const row = await refresh();
+  const src = 'data:image/png;base64,' + png;
+  duringRead = refresh;
+  assert.equal(await runtime.avatar(row),src, 'equivalent refresh during PNG read');
+  let release;
+  hold = new Promise(resolve => { release = resolve; });
+  const loading = refresh();
+  assert.equal(await runtime.avatar(row),src, 'prior generation available during rebuild');
+  release();
+  await loading;
+  allowed = false;
+  assert.equal(await runtime.avatar(row),null, 'grant checked even on cache hit');
+  allowed = true;
+  bot.avatarRevision++;
+  const next = await refresh();
+  fail = true;
+  assert.equal(await runtime.avatar(next),'retry');
+  fail = false;
+  assert.equal(await runtime.avatar(next),src, 'transport failure not negatively cached');
+  bot.avatarRevision++;
+  const replaced = await refresh();
+  duringRead = async () => { home.worktreeInstanceId = 'two'; await refresh(); };
+  assert.equal(await runtime.avatar(replaced),null);
+  duringRead = undefined;
+  fail = true;
+  assert.equal(await runtime.avatar(await refresh()),'retry','replacement cannot inherit previous instance bytes');
+  bot.avatarRevision++;
+  const last = await refresh();
+  duringRead = async () => { missing = true; await refresh(); };
+  assert.equal(await runtime.avatar(last),null, 'missing proof cannot extend a cached portrait');
+});
+
 test('PNG projection rejects path/URL, invalid signature/base64 and oversize dimension or payload', () => {
   const {pngSource} = require('../src/plus/bot-avatar.cjs');
   const data = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');

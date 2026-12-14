@@ -1,4 +1,4 @@
-import { automaticAvatar } from "./automatic-avatar";
+import { automaticAvatar, reconcileAvatars } from "./automatic-avatar";
 import { visibleSessions } from "./model";
 import type { Relation, Session, Snapshot } from "./protocol";
 import { botAvatar, labelBotSession, readBotLayout, resolveLinks, splitLights, type BotLayout } from "./bot-layout";
@@ -113,12 +113,13 @@ function showTooltip(light: Light) {
   if (light.row.id !== activeNode) { activeNode = light.row.id; drawLinks(); }
   const { row, button } = light;
   const context = row.botHome && row.botName ? row.botName : row.branch?.replace(/^(refs\/heads\/|refs\/remotes\/)/, "") || row.workspace;
-  const action = row.status === "offline" ? "Session is offline" : row.terminalId
+  const action = pendingOpen?.id === row.id ? "Opening session…" : row.status === "offline" ? "Session is offline" : row.terminalId
     ? "Click to focus this terminal" : "terminalPane" in row && row.terminalPane === true ? "Exact terminal focus unavailable"
       : row.navigation === "bot" ? "Click to request Bot chat focus"
         : "canReopenChat" in row && row.canReopenChat === true ? "Click to reopen this chat"
           : row.navigation === "workspace" || snapshot?.hostApiOnly ? "Click to open the workspace; select the chat in Orca"
-            : row.tabId ? "Click to activate this tab" : "Exact chat navigation unavailable";
+            : row.tabId ? (row.status === "unknown" ? "No confirmed activity · Click to activate this tab" : "Click to activate this tab")
+              : "No unique tab or verified saved chat · Click to recheck";
   const unread = row.unread === true ? "Unread" : row.unread === false ? "Read" : "Unread state unknown";
   tooltip.textContent = `[${context}] ${row.title}\n${row.botNeedsYou ? (row.status === "working" ? "Needs you · Working" : "Needs you") : statusLabel[row.status]} / ${unread}\n${action}`;
   tooltip.hidden = false;
@@ -178,7 +179,9 @@ async function open(light: Light) {
   hideTooltip();
   light.button.setAttribute("aria-busy", "true");
   clearTimeout(feedbackTimer);
-  feedback.hidden = true;
+  feedback.dataset.failed = "false";
+  feedback.textContent = "Opening session…";
+  feedback.hidden = false;
   try {
     const result = await orca.plugin.request("deck.open", { id: row.id, reviewTurn: row.stateChangedAt }, { signal: request.controller.signal, timeoutMs: 30000 });
     if (pendingOpen !== request || panelClosed) return;
@@ -194,7 +197,8 @@ async function open(light: Light) {
     pendingOpen = null;
     if (light.button.isConnected && (light.button.matches(":hover") || light.button.matches(":focus-visible"))) showTooltip(light);
     feedback.hidden = false;
-    void readCurrentSession();
+    if (feedback.dataset.failed === "true") void readDeck(true);
+    else void readCurrentSession();
     feedbackTimer = setTimeout(() => { feedback.hidden = true; }, 6000);
   }
 }
@@ -246,8 +250,9 @@ function render() {
     .map(row => labelBotSession(row, botLayout))
     .filter(row => !query || `${lightTitle(row)} ${row.title} ${row.workspace} ${row.provider}`.toLowerCase().includes(query));
   const group = splitLights(selected, botLayout);
-  const regular = visibleSessions(group.sessions, state.value, completed.value, Date.now());
-  const visibleBots = visibleSessions(group.bots, state.value, "all", Date.now());
+  const now = Date.now();
+  const regular = visibleSessions(group.sessions, state.value, completed.value, now);
+  const visibleBots = visibleSessions(group.bots, state.value, completed.value, now);
   const totalVisible = regular.length + visibleBots.length;
   const existingOrder = new Map([...lights.keys()].map((id, index) => [id, index]));
   const matching = [...visibleBots, ...regular];
@@ -256,6 +261,7 @@ function render() {
   const rows = [...sortSessions(visibleBots, sort.value, existingOrder), ...sortSessions(regular, sort.value, existingOrder)].slice(0, 150);
   const botIds = new Set(group.bots.map(row => row.id));
   botsSection.hidden = !visibleBots.length;
+  reconcileAvatars(rows.filter(row => botIds.has(row.id)));
   const ids = new Set(rows.map(row => row.id));
   for (const [id, light] of lights) {
     if (ids.has(id)) continue;
@@ -282,7 +288,7 @@ function render() {
     const sources = new Set(botLayout.filter(bot => bot.homeWorkspaceId === row.workspaceId)
       .map(bot => botAvatar(bot.avatar)).filter((source): source is string => !!source));
     const automatic = isBot ? automaticAvatar(row, () => { if (!panelClosed) render(); }) : null;
-    const manual = isBot && sources.size === 1 ? [...sources][0] : null;
+    const manual = isBot && row.status !== "offline" && sources.size === 1 ? [...sources][0] : null;
     const source = automatic ?? manual;
     const previous = light.lamp.querySelector("img");
     if (!source) previous?.remove();
@@ -423,12 +429,20 @@ const subscription = orca.plugin.on("deck.changed", apply);
 // Workspace events do not cover switches between tabs in the same workspace.
 // Read only selection metadata while this panel is visible, not the full inventory.
 const currentTimer = setInterval(() => { void readCurrentSession(); }, 1500);
+function updateWindow() {
+  if (!document.hidden && !panelClosed && !["all", "hide"].includes(completed.value)) render();
+}
+const windowTimer = setInterval(updateWindow, 15000);
+document.addEventListener("visibilitychange", updateWindow);
 document.addEventListener("visibilitychange", readCurrentSession);
 window.addEventListener("pagehide", () => {
   panelClosed = true;
   pendingOpen?.controller.abort();
   pendingOpen = null;
+  reconcileAvatars([]);
   clearInterval(currentTimer);
+  clearInterval(windowTimer);
+  document.removeEventListener("visibilitychange", updateWindow);
   document.removeEventListener("visibilitychange", readCurrentSession);
   subscription.dispose();
   resize.disconnect();

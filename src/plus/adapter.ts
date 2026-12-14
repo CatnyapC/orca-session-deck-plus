@@ -15,6 +15,9 @@ export function createPlusAdapter(orca: OrcaWorkerApi, overrides: { runtime?: Lo
   const canWrite = () => canRead() && granted("workspace:write");
   const native = overrides.runtime ?? createLocalRuntime(undefined, {
     authorize: async write => write ? canWrite() : canRead(),
+    focused: async signal => (await orca.host.call("workspace.readContext", undefined, { signal }))?.workspaceId,
+    openFolder: async (workspaceId, signal) => canWrite() && !signal?.aborted &&
+      (await orca.host.call("workspace.open", { workspaceId }, { signal })).opened,
   });
   const requireRead = () => {
     if (!canRead()) throw Object.assign(new Error("Local read permission required"), { code: "capability_denied" });
@@ -28,9 +31,11 @@ export function createPlusAdapter(orca: OrcaWorkerApi, overrides: { runtime?: Lo
       requireRead();
       // Cached panel clicks must not rebind across a replaced runtime, tab or Bot target.
       const ids = new Map(data.sessions.map(row => [row.id, "ordinaryTarget" in row && row.ordinaryTarget === true
-        ? JSON.stringify(["plus/ordinary", row.runtimeId, row.workspaceId, row.provider, row.sessionId])
+        ? JSON.stringify(["plus/ordinary", row.runtimeId, row.workspaceId, row.provider, row.sessionId,
+          ...("workspaceInstance" in row ? [row.workspaceInstance] : [])])
         : JSON.stringify([
         "plus/local", row.runtimeId, row.id, row.sessionId, row.tabId, row.terminalId,
+        ...("workspaceInstance" in row ? [row.workspaceInstance] : []),
         ...("terminalSurface" in row ? [row.terminalSurface] : []),
         ...("botTargetKey" in row ? [row.botTargetKey] : []),
       ])]));

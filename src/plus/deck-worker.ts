@@ -110,15 +110,17 @@ export function createDeckWorker(createAdapter: (orca: OrcaWorkerApi) => PlusDec
     orca.panels.handle("deck.get", ({ refresh: force }) =>
       serial(() => (force || !snapshot.checkedAt ? refresh() : Promise.resolve(snapshot))),
     );
-    orca.panels.handle("deck.avatar", async ({ id }, { signal }) => {
-      if (disposed || signal.aborted || snapshot.error || !adapter.avatar) return { src: null };
-      const row = snapshot.sessions.find(candidate => candidate.id === id && candidate.status !== "offline");
-      if (!row || !("botAvatarKey" in row) || typeof row.botAvatarKey !== "string") return { src: null };
+    orca.panels.handle("deck.avatar", async ({ id, key }, { signal }) => {
+      const current = () => !disposed && !signal.aborted && !snapshot.error &&
+        orca.grantedCapabilities.includes("agent:read") && orca.grantedCapabilities.includes("workspace:read") &&
+        snapshot.sessions.find(candidate => candidate.id === id && candidate.status !== "offline" &&
+          "botAvatarKey" in candidate && typeof key === "string" && candidate.botAvatarKey === key);
+      const row = current();
+      if (!row || !adapter.avatar) return { src: null };
       try {
         const src = await adapter.avatar(row);
-        return { src: !disposed && !signal.aborted && !snapshot.error &&
-          snapshot.sessions.some(candidate => candidate.id === row.id && candidate.status !== "offline" &&
-            "botAvatarKey" in candidate && candidate.botAvatarKey === row.botAvatarKey) ? src : null };
+        if (!current()) return { src: null };
+        return src === "retry" ? { src: null, retry: true } : { src };
       } catch {
         return { src: null };
       }

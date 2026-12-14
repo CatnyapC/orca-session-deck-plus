@@ -1,4 +1,3 @@
-import { timeRangeStart } from "../../filter-settings";
 // Portable semantics adapted from Agent Session Deck's session-catalog.cjs.
 import type { Session, Status } from "./protocol";
 
@@ -34,22 +33,7 @@ export function sessionKey(
   // Every native chat has terminalId:null, so never key by terminal alone.
   return sessionId || terminalId ? JSON.stringify([workspaceId, sessionId, terminalId]) : null;
 }
-export function visibleSessions(
-  rows: Session[],
-  filter: string,
-  completed: string,
-  now: number,
-): Session[] {
-  return rows.filter((row) => {
-    if (filter !== "all" && row.status !== filter && !(filter === "waiting" && row.botNeedsYou === true)) return false;
-    if (row.botNeedsYou === true || (row.status === "error" && row.unread === true)) return true;
-    if (!["done", "idle", "error"].includes(row.status)) return true;
-    if (completed === "all") return true;
-    if (completed === "hide") return false;
-    const threshold = timeRangeStart(completed, now);
-    return threshold !== null && row.stateChangedAt > 0 && row.stateChangedAt <= now && row.stateChangedAt >= threshold;
-  });
-}
+export { visibleSessions } from "./session-window";
 export function counts(rows: Session[]) {
   const count = (status: Status) => rows.filter((row) => row.status === status).length;
   return {

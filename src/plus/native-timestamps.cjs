@@ -30,7 +30,8 @@ function readSessionTimestamps(profile, sessions) {
         AND (chat.session_id IS NULL OR chat.workspace_id = json_extract(record.record_json, '$.location.workspaceId'))
     `);
     return sessions.map(row => {
-      if (row.hostId !== 'local' || row.terminalId || !row.tabId || !row.sessionId) return row;
+      if (row.hostId !== 'local' || row.terminalId || row.terminalPane || !row.sessionId ||
+          !(row.tabId || row.canReopenChat || row.botTargetKey)) return row;
       const dates = query.get(row.sessionId, row.workspaceId);
       const valid = value => Number.isSafeInteger(value) && value > 0;
       return dates ? { ...row, ...(valid(dates.createdAt) ? { createdAt: dates.createdAt } : {}),

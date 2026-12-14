@@ -31,7 +31,15 @@ const row = { id:'fixture-bot',botHome:true,botHomeChat:true,botName:'Fixture',t
       window.fixture = { sessions:[row],checkedAt:Date.now(),focusedWorkspaceId:null,warnings:[],error:null };
       window.avatarIds = [];
       window.orca = {plugin:{ request:async (name,input) => {
-        if(name === 'deck.avatar') {window.avatarIds.push(input.id);return {src:png};}
+        if(name === 'deck.avatar') {
+          window.avatarIds.push(input.id);
+          if(input.key !== fixture.sessions.find(item=>item.id===input.id)?.botAvatarKey) return {src:null};
+          if(window.mode === 'hold') return new Promise(resolve=>{window.finish=()=>resolve({src:png});});
+          if(window.mode === 'deny') return {src:null};
+          if(window.mode === 'retry' && Number(input.id)<2) return {src:null,retry:true};
+          return {src:png};
+        }
+        if(name === 'deck.open') {window.opened=input.id;window.postFixture(window.fixture);return {ok:true};}
         if(name === 'deck.active') return {id:null};
         return window.fixture;
       },on:(_,callback)=>{window.postFixture=callback;return {dispose(){}};}}};
@@ -49,7 +57,65 @@ const row = { id:'fixture-bot',botHome:true,botHomeChat:true,botName:'Fixture',t
       window.postFixture(window.fixture);
     });
     await page.waitForFunction(()=>!document.querySelector('#bot-deck img'));
-    console.log('Automatic portrait decoded over the panel bridge under img-src data:, without a local layout or static avatar; offline removes it.');
+    const start = new Date('2026-01-01T12:00:00Z');
+    await page.clock.install({time:start});
+    await page.clock.pauseAt(new Date(+start+1000));
+    await page.evaluate(row=>{
+      window.mode='retry';
+      window.avatarIds=[];
+      window.bots=[0,1,2,3].map(i=>({...row,id:String(i),workspaceId:'folder:'+i,sessionId:'s'+i,
+        botName:'Bot'+i,status:'done',botNeedsYou:i>=2,stateChangedAt:Date.now()-100,botAvatarKey:String(i).repeat(64)}));
+      window.push=rows=>{fixture.sessions=rows;postFixture(fixture);};
+      push(bots);
+    }, row);
+    const ids=()=>page.evaluate(()=>avatarIds.join(''));
+    const images=()=>page.evaluate(()=>[...document.querySelectorAll('#bot-deck button')].map(b=>
+      b.dataset.state+':'+Number(!!b.querySelector('img'))));
+    const all=['done:1','done:1','waiting:1','waiting:1'];
+    assert.deepEqual(await images(),['done:0','done:0','waiting:1','waiting:1']);
+    assert.equal(await ids(),'0123');
+    await page.evaluate(()=>{window.mode='ok';});
+    await page.clock.runFor(1001);
+    assert.deepEqual(await images(),all,'cold retry without a snapshot');
+    await page.evaluate(()=>{
+      document.querySelector('#bot-deck button').click();
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    assert.equal(await page.evaluate(()=>window.opened),'0');
+    assert.equal(await ids(),'012301','switch and visibility restoration hit cache');
+    await page.evaluate(()=>{window.mode='retry';});
+    await page.clock.fastForward(121000);
+    await page.evaluate(()=>push(bots));
+    assert.deepEqual(await images(),all,'retain only verified transient failures');
+    assert.equal(await ids(),'0123010123');
+    await page.clock.runFor(1001);
+    assert.deepEqual(await images(),all);
+    await page.clock.runFor(3001);
+    assert.deepEqual(await images(),['done:0','done:0','waiting:1','waiting:1']);
+    await page.clock.runFor(5000);
+    assert.equal(await ids(),'01230101230101','stop after two retries');
+    await page.evaluate(()=>{window.mode='deny';});
+    await page.clock.fastForward(121000);
+    await page.evaluate(()=>push(bots));
+    assert.deepEqual(await images(),['done:0','done:0','waiting:0','waiting:0'],'hard denial clears warm images');
+    await page.evaluate(()=>{
+      window.mode='hold';
+      push([{...bots[0],botAvatarKey:'b'.repeat(64)}]);
+    });
+    await page.evaluate(()=>{
+      push([{...bots[0],botAvatarKey:undefined}]);
+      window.mode='deny';
+      push([{...bots[0],botAvatarKey:'b'.repeat(64)}]);
+      finish();
+    });
+    assert.deepEqual(await images(),['done:0'],'late result cannot cross a missing-key generation');
+    await page.evaluate(()=>{window.mode='ok';push(bots);});
+    assert.deepEqual(await images(),all);
+    await page.evaluate(()=>{window.mode='hold';push([{...bots[0],runtimeId:'other'}]);});
+    assert.deepEqual(await images(),['done:0'],'runtime switch drops previous portrait immediately');
+    await page.evaluate(()=>{push([{...bots[0],status:'offline'}]);finish();});
+    assert.equal(await page.locator('#bot-deck img').count(),0);
+    console.log('Automatic portraits: data-only bridge, cold retries, switch, visibility, expiry, bounded retries, denial, missing identity, late replies and offline passed.');
   } finally {
     await browser?.close();
     await new Promise(resolve=>server.close(resolve));

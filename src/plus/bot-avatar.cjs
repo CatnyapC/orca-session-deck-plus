@@ -40,9 +40,9 @@ function createBotAvatarCache({ now = Date.now } = {}) {
       cache.delete(oldest[0]);
     }
     const entry = { pending: true, until: 0, result: null };
-    entry.result = Promise.resolve().then(load).then(x => pngSource(x?.png), () => null).then(source => {
+    entry.result = Promise.resolve().then(load).then(x => x === 'retry' ? x : pngSource(x?.png), () => null).then(source => {
       entry.pending = false;
-      entry.until = now() + (source ? 30_000 : 5_000);
+      entry.until = now() + (source === 'retry' ? 0 : source ? 30_000 : 5_000);
       return source;
     });
     cache.set(key, entry);

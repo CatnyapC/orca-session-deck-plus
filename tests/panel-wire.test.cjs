@@ -97,11 +97,22 @@ test('Plus uses only approved native inventory, distinguishes failed sessions fr
   assert.equal(statuses.at(-1).tone,'accent');
 
   const signal = new AbortController().signal;
-  const avatar = id => handlers.get('deck.avatar')({id},{signal});
+  const avatar = (id, key = 'fixture') => handlers.get('deck.avatar')({id,key},{signal});
   assert.deepEqual(await avatar(healthy.sessions[0].id),{src:'data:image/png;base64,fixture'});
   assert.deepEqual(await avatar(healthy.sessions[1].id),{src:null});
+  assert.deepEqual(await avatar(healthy.sessions[0].id, 'old-revision'),{src:null});
   assert.equal(avatars,1);
   assert.ok(!JSON.stringify(healthy).includes('data:image/'));
+  runtime.avatar = async () => 'retry';
+  assert.deepEqual(await avatar(healthy.sessions[0].id),{src:null,retry:true});
+  for (const result of ['retry', 'data:image/png;base64,fixture']) {
+    runtime.avatar = async () => {
+      grants.splice(grants.indexOf('agent:read'),1);
+      return result;
+    };
+    assert.deepEqual(await avatar(healthy.sessions[0].id),{src:null});
+    grants.push('agent:read');
+  }
   show = false; available = false;
   const offline = await get();
   assert.match(offline.error,/Full local Orca session data unavailable \(local_unavailable\)/);

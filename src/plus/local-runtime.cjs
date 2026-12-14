@@ -8,6 +8,14 @@ const { annotateChatAttention, readChatAttention } = require('./bot-attention.cj
 const { ordinaryChats } = require('./ordinary-chats.cjs');
 const bare = value => String(value || '').replace(/^orca_session_id:/, '');
 const selector = id => /^(folder|identity|id):/.test(id) ? id : `id:${id}`;
+// workspace.readContext uses the plugin selector; tab snapshots use the raw id.
+// worktree.ps has one activeWorktreeId per execution host, not global focus.
+function focusedWorkspace(ps, id) {
+  if (!id) return null;
+  const matches = ps.worktrees.filter(w => w.worktreeId === id ||
+    (w.identity?.key && `identity:${w.identity.key}` === id));
+  return matches.length === 1 ? matches[0].worktreeId : undefined;
+}
 const key = (workspace, pane) => JSON.stringify([workspace, pane]);
 const currentId = pane => /^structured-agent-session-(?!bot-group-member-)([^:]+):[^:]+$/.exec(pane || '')?.[1];
 function statusOf(agent) {
@@ -186,15 +194,20 @@ function createLocalRuntime(connect, timing = {}) {
       return matches.length === 1 ? matches[0].id : null;
     },
     async avatar(row) {
-      const targets = avatarTargets;
-      const target = targets.get(row.botAvatarKey);
-      if (!target || target.runtimeId !== row.runtimeId || target.workspaceId !== row.workspaceId ||
-          row.hostId !== 'local' || row.status === 'offline' || !row.botHome ||
-          !target.sessions.has(row.sessionId)) return null;
+      const target = avatarTargets.get(row.botAvatarKey);
+      const current = () => {
+        const latest = avatarTargets.get(row.botAvatarKey);
+        return latest && latest.botId === row.botId && latest.runtimeId === row.runtimeId &&
+          latest.workspaceId === row.workspaceId && latest.instance === row.workspaceInstance &&
+          latest.sessions.get(row.sessionId) === row.botTargetKey && !!row.botTargetKey &&
+          row.hostId === 'local' && row.status !== 'offline' && row.botHome;
+      };
+      if (!current()) return null;
       try {
         const { metadata, read } = await connection();
         if (metadata.runtimeId !== target.runtimeId) return null;
-        const src = await avatarCache(JSON.stringify([target.runtimeId, row.botAvatarKey]), async () => {
+        const cacheKey = JSON.stringify([target.runtimeId, target.workspaceId, target.instance, row.botAvatarKey]);
+        const src = await avatarCache(cacheKey, async () => {
           const matches = async () => {
             const roster = (await read('bots.list', undefined, 3000)).bots;
             const exact = roster.filter(bot => bot.id === target.botId);
@@ -203,16 +216,23 @@ function createLocalRuntime(connect, timing = {}) {
               avatarKey(exact[0]) === row.botAvatarKey;
           };
           if (!await matches()) return null;
-          const image = await read('bots.avatar.read', { botId: target.botId }, 3000);
+          let image;
+          try {
+            image = await read('bots.avatar.read', { botId: target.botId }, 3000);
+          } catch (error) {
+            // Only an interrupted image read bracketed by positive ownership
+            // checks can extend a portrait. Missing proof is a hard miss.
+            return error?.code === 'local_unavailable' && await matches() ? 'retry' : null;
+          }
           // The host's current-PNG read has no revision fence. Only cache bytes if the same portrait still owns them.
           return image?.png && await matches() ? image : null;
         });
-        return targets === avatarTargets ? src : null;
+        if (timing.authorize && !await timing.authorize(false)) return null;
+        return current() ? src : null;
       } catch { return null; }
     },
     async inventory() {
       const targets = new Map();
-      avatarTargets = targets;
       const { metadata, read } = await connection();
       const [inventory, tabs, contexts, marks, roster] = await Promise.all([
         read('worktree.ps', { limit: 10000 }), read('session.tabs.listAll'),
@@ -262,11 +282,6 @@ function createLocalRuntime(connect, timing = {}) {
             superseded.set(row.id, { paneKey: place.paneKey, target: JSON.stringify([bot.id, bare(shown.orcaSessionId)]) });
           const key = verified.botTargetKey && avatarKey(bot);
           if (!key) return verified;
-          const target = targets.get(key) || {
-            runtimeId: metadata.runtimeId, workspaceId: row.workspaceId, botId: bot.id, sessions: new Set()
-          };
-          target.sessions.add(row.sessionId);
-          targets.set(key, target);
           return { ...verified, botAvatarKey: key };
         } catch { return row; }
       };
@@ -288,14 +303,30 @@ function createLocalRuntime(connect, timing = {}) {
         projected.relations = projected.relations.filter(edge => !removed.has(edge.from) && !removed.has(edge.to));
       }
       projected.coverage.botRows = projected.sessions.filter(row => row.botHome && !row.terminalPane && !row.terminalId).length;
-      if (!connect) projected.sessions = readSessionTimestamps(process.env.ORCA_USER_DATA_PATH, projected.sessions);
       projected.sessions = projectBotFilters(projected.sessions, inventory.worktrees, tabs.snapshots || [], roster.bots);
       ordinary.qualify(projected.sessions, inventory, tabs.snapshots || [], metadata.runtimeId);
+      // Include newly qualified closed chats before looking up their own timestamps.
+      if (!connect) projected.sessions = readSessionTimestamps(process.env.ORCA_USER_DATA_PATH, projected.sessions);
+      const local = new Map(inventory.worktrees.filter(w => w.hostId === 'local').map(w => [w.worktreeId, w]));
+      for (const row of projected.sessions) {
+        const w = local.get(row.workspaceId);
+        if (w?.worktreeInstanceId) row.workspaceInstance = w.worktreeInstanceId;
+        if (row.botAvatarKey && row.botTargetKey && row.status !== 'offline') {
+          const target = targets.get(row.botAvatarKey) || {
+            runtimeId: metadata.runtimeId, workspaceId: row.workspaceId, instance: row.workspaceInstance,
+            botId: row.botId, sessions: new Map()
+          };
+          target.sessions.set(row.sessionId, row.botTargetKey);
+          targets.set(row.botAvatarKey, target);
+        }
+      }
       // Read only metadata for this inventory's unique, verified local Bot chats.
       projected.sessions = annotateChatAttention(projected.sessions, pairs => connect
         ? timing.readChatAttention?.(pairs, now())
         : readChatAttention(process.env.ORCA_USER_DATA_PATH, pairs, now()));
       projected.coverage.unreadUnknown = projected.sessions.filter(row => row.unread === null).length;
+      // Inventory calls are serialized by the worker; publish only complete generations.
+      avatarTargets = targets;
       return projected;
     },
     async open(row, signal, clickedAt) {
@@ -315,22 +346,37 @@ function createLocalRuntime(connect, timing = {}) {
       if (row.hostId !== 'local' || row.runtimeId !== metadata.runtimeId || !row.sessionId || (!row.tabId && !restore) || (!row.tabOnly && !currentId(row.paneKey)))
         return { ok: false, exact: false, message: 'Exact chat identity is unavailable; no workspace-only navigation was attempted.' };
       const inv = await read('worktree.ps', { limit: 10000 });
-      const homes = inv.worktrees.filter(workspace => workspace.worktreeId === row.workspaceId && workspace.hostId === 'local');
-      if (inv.truncated || homes.length !== 1 || (!row.tabOnly && homes[0].agents?.filter(agent => agent.paneKey === row.paneKey).length !== 1))
+      const homes = inv.worktrees.filter(workspace => workspace.worktreeId === row.workspaceId);
+      if (inv.truncated || homes.length !== 1 || homes[0].hostId !== 'local' || (!row.tabOnly && homes[0].agents?.filter(agent => agent.paneKey === row.paneKey).length !== 1))
         return { ok: false, exact: false, message: 'Chat pane changed or became ambiguous; refresh before retrying.' };
       if (restoreChat && !ordinary.check(row, homes[0])) return failure('This saved chat is no longer available in this workspace.');
-      const target = selector(row.workspaceId);
+      const home = homes[0];
+      if (row.workspaceInstance && row.workspaceInstance !== home.worktreeInstanceId)
+        return failure('Workspace was replaced. Refresh before retrying.');
+      const folder = row.workspaceId.startsWith('folder:');
+      const target = !folder && home.identity?.key ? `identity:${home.identity.key}` : selector(row.workspaceId);
+      if (home.identity?.key && !folder && focusedWorkspace(inv, target) !== row.workspaceId)
+        return failure('Workspace identity is ambiguous. Refresh before retrying.');
       const before = await read('session.tabs.list', { worktree: target });
       let selectedTabId = row.tabId;
       const candidates = snapshot => snapshot.tabs.filter(tab => tab.type === 'agent-session' && tab.sessionId === row.sessionId);
       const absent = snapshot => snapshot.worktree === row.workspaceId && candidates(snapshot).length === 0;
-      const exactTab = snapshot => snapshot.worktree === row.workspaceId &&
-        snapshot.tabs.filter(tab => tab.type === 'agent-session' && tab.sessionId === row.sessionId).length === 1 &&
-        snapshot.tabs.filter(tab => tab.type === 'agent-session' && tab.sessionId === row.sessionId && tab.id === selectedTabId).length === 1;
-      const exactWorkspace = ps => !ps.truncated && ps.worktrees.filter(workspace =>
-        workspace.worktreeId === row.workspaceId && workspace.hostId === 'local' &&
-        (row.tabOnly || workspace.agents?.filter(agent => agent.paneKey === row.paneKey).length === 1)).length === 1;
-      const activeWorkspace = ps => {
+      const exactTab = snapshot => {
+        const found = candidates(snapshot);
+        return snapshot.worktree === row.workspaceId && found.length === 1 && found[0].id === selectedTabId &&
+          snapshot.tabs.filter(t => t.id === selectedTabId).length === 1 &&
+          (!found[0].agent || !row.ordinaryTarget || found[0].agent === row.provider);
+      };
+      const exactWorkspace = ps => {
+        const matches = ps.worktrees.filter(w => w.worktreeId === row.workspaceId);
+        const w = matches[0];
+        return !ps.truncated && matches.length === 1 && w.hostId === 'local' &&
+          w.identity?.key === home.identity?.key && w.worktreeInstanceId === home.worktreeInstanceId &&
+          w.botHome === home.botHome && w.bot === home.bot &&
+          (row.tabOnly || w.agents?.filter(agent => agent.paneKey === row.paneKey).length === 1);
+      };
+      const activeWorkspace = async ps => {
+        if (timing.focused) return focusedWorkspace(ps, await timing.focused(signal));
         const active = ps.worktrees.filter(workspace => workspace.isActive);
         return active.length === 1 ? active[0].worktreeId : null;
       };
@@ -354,27 +400,35 @@ function createLocalRuntime(connect, timing = {}) {
           return failure('Bot or chat identity changed since this row was listed; refresh before retrying.');
         botProof = { id: bots[0].id, name: bots[0].name, root: bare(shown.orcaSessionId) };
       }
-      if (!homes[0].isActive && !row.botHome) {
+      const origin = await activeWorkspace(inv);
+      if (origin === undefined) return failure('Focused workspace is ambiguous or missing. Refresh before retrying.');
+      if (origin !== row.workspaceId && !row.botHome) {
         if (cancelled()) return cancelledResult();
-        const activated = await read('worktree.activate', { worktree: target, navigation: 'host' });
-        if (activated.activated !== true) return { ok: false, exact: false, message: 'Workspace activation was not confirmed; no tab activation sent.' };
+        const activated = folder && timing.openFolder
+          ? { activated: await timing.openFolder(row.workspaceId, signal) }
+          : await read('worktree.activate', { worktree: target, navigation: 'host' });
+        if (activated.activated !== true || (activated.worktreeId && activated.worktreeId !== row.workspaceId) ||
+            (activated.hostWindow && activated.hostWindow !== 'requested'))
+          return failure('Orca did not accept this workspace in the desktop window. Refresh and try again.');
         // activated:true acknowledges delivery, not renderer selection. A tab focus
         // sent now can be ignored as a courtesy reveal of an inactive workspace.
         // Wait for the host to actually select it; never repeat the mutation.
-        const origin = activeWorkspace(inv);
-        const deadline = now() + 6000;
+        const deadline = now() + 9000;
         let ready = false;
         do {
           if (cancelled()) return cancelledResult();
-          const ps = await read('worktree.ps', { limit: 10000 }, 3000);
+          // Poll the small focused context, not the full PTY inventory. Recheck
+          // the complete workspace and tab below before any further mutation.
+          const ps = timing.focused ? inv : await read('worktree.ps', { limit: 10000 }, 3000);
           if (cancelled()) return cancelledResult();
           if (!exactWorkspace(ps)) return failure('Chat pane changed while opening its workspace; no tab activation sent.');
-          const active = activeWorkspace(ps);
+          const active = await activeWorkspace(ps);
+          if (now() >= deadline || active === undefined) break;
           if (active === row.workspaceId) { ready = true; break; }
           if (active && active !== origin) return failure('Another workspace was selected; pending tab activation cancelled.');
           await pause(signal);
         } while (now() < deadline);
-        if (!ready) return failure('Workspace request was delivered, but selection was not confirmed; no tab activation sent.');
+        if (!ready) return failure('Workspace selection was not confirmed. Refresh and retry once Orca has switched.');
       }
       if (cancelled()) return cancelledResult();
       // Revalidate after the asynchronous workspace switch. Preserve a newer tab
@@ -386,9 +440,10 @@ function createLocalRuntime(connect, timing = {}) {
         return failure('Another tab was selected; pending activation cancelled.');
       const readyWorkspace = await read('worktree.ps', { limit: 10000 }, 3000);
       if (cancelled()) return cancelledResult();
-      const readyActive = activeWorkspace(readyWorkspace);
+      const readyActive = await activeWorkspace(readyWorkspace);
+      if (cancelled()) return cancelledResult();
       if (!exactWorkspace(readyWorkspace) || (!botProof && readyActive !== row.workspaceId) ||
-          (botProof && readyActive !== row.workspaceId && readyActive !== activeWorkspace(inv)))
+          (botProof && readyActive !== row.workspaceId && readyActive !== origin))
         return failure('Workspace selection changed before tab activation; navigation cancelled.');
       if (botProof) {
         // Same official Bot opener as `orca bot chats open`, with the original Deck's root/current fencing.
@@ -408,8 +463,7 @@ function createLocalRuntime(connect, timing = {}) {
       // the first selection publication may still be followed by workspace restore.
       let lastWorkspace, lastTabs;
       let confirmed = 0;
-      const origin = activeWorkspace(inv);
-      let reachedWorkspace = !botProof || homes[0].isActive;
+      let reachedWorkspace = !botProof || origin === row.workspaceId;
       const deadline = now() + 6000;
       do {
         if (cancelled()) return cancelledResult();
@@ -422,9 +476,11 @@ function createLocalRuntime(connect, timing = {}) {
         }
         const awaitingTab = restore && !selectedTabId && absent(after);
         if ((!awaitingTab && !exactTab(after)) || !exactWorkspace(ps)) return failure('Exact chat identity changed after activation; success cannot be confirmed.');
-        const workspaceActive = activeWorkspace(ps) === row.workspaceId;
+        const active = await activeWorkspace(ps);
+        if (now() >= deadline || active === undefined) break;
+        const workspaceActive = active === row.workspaceId;
         if (workspaceActive) reachedWorkspace = true;
-        else if (reachedWorkspace || (activeWorkspace(ps) && activeWorkspace(ps) !== origin))
+        else if (reachedWorkspace || (active && active !== origin))
           return failure('Another workspace was selected; navigation confirmation cancelled.');
         if (after.activeTabId !== selectedTabId && (confirmed || after.activeTabId !== readyTabs.activeTabId))
           return failure('Another tab was selected; navigation confirmation cancelled.');
@@ -444,7 +500,7 @@ function createLocalRuntime(connect, timing = {}) {
         const finalTabs = await read('session.tabs.list', { worktree: target }, 3000);
         const finalWorkspace = await read('worktree.ps', { limit: 10000 }, 3000);
         if (cancelled()) return cancelledResult();
-        if (!exactTab(finalTabs) || finalTabs.activeTabId !== selectedTabId || !exactWorkspace(finalWorkspace) || activeWorkspace(finalWorkspace) !== row.workspaceId)
+        if (!exactTab(finalTabs) || finalTabs.activeTabId !== selectedTabId || !exactWorkspace(finalWorkspace) || await activeWorkspace(finalWorkspace) !== row.workspaceId)
           return failure('Bot selection changed during identity confirmation; no read mark sent.');
         lastWorkspace = finalWorkspace; lastTabs = finalTabs;
       }
@@ -454,7 +510,7 @@ function createLocalRuntime(connect, timing = {}) {
       const latestTurn = row.tabOnly
         ? lastTabs?.tabs.find(t => t.id === row.tabId)?.chatStatus?.mainAgent?.stateStartedAt
         : lastWorkspace?.worktrees.find(w => w.worktreeId === row.workspaceId)?.agents?.find(a => a.paneKey === row.paneKey)?.stateStartedAt;
-      if (row.paneKey && Number.isSafeInteger(clickedAt) && clickedAt > 0 &&
+      if (row.status !== 'unknown' && row.paneKey && Number.isSafeInteger(clickedAt) && clickedAt > 0 &&
           clickedAt === row.stateChangedAt && clickedAt === latestTurn) {
         await read('agentActivity.setRead', { paneKeys: [row.paneKey], read: true,
           upToTimestamp: clickedAt }).catch(() => undefined);

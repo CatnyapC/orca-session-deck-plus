@@ -4,11 +4,11 @@
   "files": {
     "bot-layout.ts": "2a1fc3e48510195256582a113cb20fc0c17ec3e89240775254b53f899c718382",
     "dots.css": "83ff92bd5fade9e9188a4b8241a27bb58729b6365c7df0e1c35e9d33ba25310d",
-    "dots.html": "f2a19ebf3542f94b0802ee64a889276b83c6c235cdd807e8e47c960d5c11805b",
-    "dots.ts": "2b9d57a8f9563cadb7958255373b1257ffe2cadcfd3c8900c00e6cc27fc8c365",
+    "dots.html": "de2d5f265508a402836b63cb9e58223c738cd223dcdf1cd4c7834764d40053b0",
+    "dots.ts": "39bdd3d0c2306050c44cff31432aeb60b7a4a39b43046ebea0a68aae4e897a06",
     "inventory-view.ts": "2e765cd8cdd069a8bad1aa16e5eae0b68d747ec53a0405e1d5cc07806ee41d4d",
     "light-visuals.ts": "fc171b48670ccb104f91ced3c2844af96e0586d675e0542c8ec09fe269f90b0b",
-    "model.ts": "4c0dfd78f724d4db33c48198fbf065cab7e2360edb11a3aa2f1bcf3211f31dce",
+    "model.ts": "e7a4a742e936540863eb77dd997bfe54256990fd465ffca6ddd5ad85fedd06a2",
     "inactive-bots.ts": "528b3faa7837a3f3548687f952ef0842e4bee1473b2d7c23a114d7a914fa3379"
   }
 }
