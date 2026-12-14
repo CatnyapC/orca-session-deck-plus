@@ -21,11 +21,11 @@ Orca 1.4.310 打开配对 Bot 工作区后，可能仍显示之前的标签。�
 
 ## 自行安装
 
-完整模式面向 **Windows 桌面 Orca 1.4.297 或更高**。在 [Plus Releases](https://github.com/Moyf/orca-session-deck-plus/releases) 选择明确的版本，按 Orca 提示审核权限，启用后打开右侧 **Session Deck Plus**。预览源码可以单独克隆，在该目录执行 `orca plugin dev load . --json`；请不要复用他人的确认指纹。正式发布后也可以用 `orca plugin install Moyf/orca-session-deck-plus@<版本标签>` 安装对应 release。
+完整模式面向 **Windows / macOS 桌面 Orca 1.4.297 或更高**。在 [Plus Releases](https://github.com/Moyf/orca-session-deck-plus/releases) 选择明确的版本，按 Orca 提示审核权限，启用后打开右侧 **Session Deck Plus**。预览源码可以单独克隆，在该目录执行 `orca plugin dev load . --json`；请不要复用他人的确认指纹。正式发布后也可以用 `orca plugin install Moyf/orca-session-deck-plus@<版本标签>` 安装对应 release。
 
 ## 数据和权限
 
-Plus 的本机连接只访问当前运行的 Orca。安装时 Orca 仍负责插件权限确认；增强连接使用 Orca 提供的当前 profile 和其本机身份凭证，只访问固定的 Windows 本地命名管道。凭证不发给面板、不写入日志、不出本机。它读取会话身份、标题、状态、确认标记、派发关系和时间戳；为确认恢复目标和 Needs You 状态，可只读核对本机 Orca 记录的对应元数据，不发消息，也没有遥测。只有点灯才可能触发聚焦及原生已读写入，并需要 `workspace:write`。
+Plus 的本机连接只访问当前运行的 Orca。安装时 Orca 仍负责插件权限确认；增强连接使用 Orca 提供的当前 profile 和其本机身份凭证，只访问固定的 Windows 本地命名管道或 macOS Unix socket。macOS 会核对 socket 及其目录属于当前用户且权限私有；超长 profile 路径沿用 Orca 的短 socket 目录。凭证不发给面板、不写入日志、不出本机。它读取会话身份、标题、状态、确认标记、派发关系和时间戳；为确认恢复目标和 Needs You 状态，可只读核对本机 Orca 记录的对应元数据，不发消息，也没有遥测。只有点灯才可能触发聚焦及原生已读写入，并需要 `workspace:write`。
 
 Plus 在后台通过 Orca 自带的配对客户端查询已配对电脑上的 Bot 会话。工作区结果可能包含消息摘要，面板只接收会话元数据和头像。可按机器名搜索，点击后在本机核对对应电脑、工作区和活动聊天标签。离线电脑单独重试。上传头像按 Bot 和版本核对，内置吉祥物使用本机资源。此功能依赖 Orca 的内部桌面接口。
 

@@ -1,4 +1,4 @@
-// Narrow Windows adapter for the installed Orca local runtime. Mirrors Orca's
+// Narrow desktop adapter for the installed Orca local runtime. Mirrors Orca's
 // runtime-rpc-socket-metadata, runtime-bootstrap and CLI connection/transport.
 // This adapter never opens a network socket, launches a shell, or exposes an RPC
 // dispatcher to the panel. Existing authenticated desktop owner session only.
@@ -6,26 +6,43 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createConnection } = require('node:net');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 const { safePath, localAbsolute } = require('./metadata.cjs');
 
 const reads = new Set(['window.list', 'layout.getRemoteSnapshots', 'worktree.ps', 'session.tabs.listAll', 'session.tabs.list',
   'agentActivity.orchestration', 'agentActivity.marks', 'bots.list', 'bots.chats', 'agent.show', 'bots.avatar.read', 'terminal.resolvePane']);
 const writes = new Set(['terminal.reveal', 'worktree.activate', 'session.tabs.activate', 'agentSession.reveal', 'bots.chats.open', 'agentActivity.setRead']);
 const fail = () => Object.assign(new Error('Local Orca session unavailable.'), { code: 'local_unavailable' });
-function endpointFor(meta) {
+function endpointFor(meta, platform = process.platform, profile = process.env.ORCA_USER_DATA_PATH) {
   if (!meta || typeof meta.runtimeId !== 'string' || !/^[\w-]{4,128}$/.test(meta.runtimeId) ||
       !Number.isSafeInteger(meta.pid) || meta.pid < 1 || typeof meta.authToken !== 'string' ||
       !meta.authToken.length || meta.authToken.length > 4096) throw fail();
-  const pipes = (Array.isArray(meta.transports) ? meta.transports : [meta.transport]).filter(t => t?.kind === 'named-pipe');
-  const expected = '\\\\.\\pipe\\orca-' + meta.pid + '-' + meta.runtimeId.slice(0, 4);
+  if (!['win32', 'darwin'].includes(platform)) throw fail();
+  const pipes = (Array.isArray(meta.transports) ? meta.transports : [meta.transport]).filter(t => t?.kind === (platform === 'win32' ? 'named-pipe' : 'unix'));
+  let expected = '\\\\.\\pipe\\orca-' + meta.pid + '-' + meta.runtimeId.slice(0, 4);
+  if (platform === 'darwin') {
+    if (!localAbsolute(profile) || !safePath(profile) || typeof process.getuid !== 'function') throw fail();
+    const name = `o-${meta.pid}-${meta.runtimeId.slice(0, 4)}.sock`;
+    const local = path.join(profile, name);
+    // Orca relocates Unix sockets whose UTF-8 path exceeds Darwin's 103-byte limit.
+    const short = `/tmp/.orca-daemon-${process.getuid()}/${createHash('sha256').update(profile).digest('hex').slice(0, 12)}`;
+    expected = Buffer.byteLength(local) <= 103 ? local : path.join(short, name);
+    const dirs = [profile, ...(expected === local ? [] : [path.dirname(short), short])];
+    for (const dir of dirs) {
+      const st = fs.lstatSync(dir);
+      if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 0o077)) throw fail();
+    }
+    const st = fs.lstatSync(expected);
+    if (!st.isSocket() || st.uid !== process.getuid() || (st.mode & 0o077)) throw fail();
+  }
   if (pipes.length !== 1 || pipes[0].endpoint !== expected) throw fail();
   return expected;
 }
 function readOwnerSession() {
   const profile = process.env.ORCA_USER_DATA_PATH;
-  if (process.platform !== 'win32' || !localAbsolute(profile) ||
-      !/^orca\.exe$/i.test(path.basename(process.execPath)) || !safePath(profile)) throw fail();
+  const desktop = process.platform === 'win32' ? /^orca\.exe$/i.test(path.basename(process.execPath))
+    : process.platform === 'darwin' && /\/Contents\/(?:MacOS\/Orca|Frameworks\/Orca Helper\.app\/Contents\/MacOS\/Orca Helper)$/.test(process.execPath) && safePath(process.execPath);
+  if (!desktop || !localAbsolute(profile) || !safePath(profile)) throw fail();
   const file = path.join(profile, 'orca-runtime.json');
   if (!safePath(file)) throw fail();
   const fd = fs.openSync(file, 'r');

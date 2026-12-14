@@ -8,7 +8,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { annotateChatAttention, readChatAttention } = require('../src/plus/bot-attention.cjs');
 
 test('only verified, unique owner/chat pairs read active native attention; no item text or teammate rows', t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'plus-attention-fixture-'));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'plus-attention-fixture-')));
   t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
   const db = new DatabaseSync(path.join(dir,'bot-items.sqlite'));
   db.exec('CREATE TABLE items(owner_bot_id TEXT,chat_id TEXT,status TEXT,acts_for_accounts TEXT,snoozed_until INTEGER,body TEXT); CREATE INDEX idx_items_owner_chat ON items(owner_bot_id,chat_id)');

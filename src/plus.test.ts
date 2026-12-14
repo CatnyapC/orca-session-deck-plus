@@ -12,6 +12,7 @@ test("without the full local runtime, Plus explains the offline state instead of
   const host = mockHost({capabilities, results: {"statusBar.update": {ok: true}}});
   const worker = createDeckWorker(orca => createPlusAdapter(orca, { runtime: {
     inventory: async () => { throw Object.assign(new Error("fixture"), {code: "local_unavailable"}); },
+    avatar: async () => null,
     activeSession: async () => null,
     open: async () => ({ok:false, exact:false, message:"fixture"}),
   }}));
@@ -42,6 +43,7 @@ test("Plus binds native identities and honors navigation capability revocation",
   const native: LocalRuntime = {
     inventory: async () => ({sessions:[{...old,runtimeId}], relations:[], warnings:[],
       coverage:{workspaces:1,agentRows:1,missing:0,remote:0,ambiguous:0,noTab:0,unreadUnknown:0,botHomes:0,botRows:0,openChatTabs:1}}),
+    avatar: async () => null,
     activeSession: async (_workspace, rows) => rows[0].id,
     open: async (_row, _signal, turn) => { assert.equal(turn,101); opens++; return {ok:true,exact:true,message:"fixture"}; },
   };

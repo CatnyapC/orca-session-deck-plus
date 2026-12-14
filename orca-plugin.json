@@ -3,7 +3,7 @@
   "id": "session-deck-plus",
   "name": "Session Deck Plus",
   "version": "0.2.4-beta.3",
-  "description": "Full classic Session Deck for manual installation. Windows desktop enhancement; not an Orca catalog release.",
+  "description": "Full classic Session Deck for manual installation. Windows and macOS desktop enhancement; not an Orca catalog release.",
   "repository": "https://github.com/Moyf/orca-session-deck-plus",
   "engines": {
     "orca": ">=1.4.297"

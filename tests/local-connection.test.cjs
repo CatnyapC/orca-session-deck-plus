@@ -5,15 +5,18 @@ const assert = require('node:assert/strict');
 const EventEmitter = require('node:events');
 const vm = require('node:vm'), fs = require('node:fs'), path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../src/plus/local-connection.cjs'), 'utf8');
-const { endpointFor } = require('../src/plus/local-connection.cjs');
+const { endpointFor: resolveEndpoint } = require('../src/plus/local-connection.cjs');
+const endpointFor = meta => resolveEndpoint(meta, "win32");
 const endpoint = '\\\\.\\pipe\\orca-14-abcd';
 const fixture = () => ({ pid:14, runtimeId:'abcd-1234', authToken:'fixture-only', transports:[{kind:'named-pipe', endpoint}] });
-function mock(factory = request => ({ ...request, ok:true, result:{worktrees:[]}, _meta:{runtimeId:'abcd-1234'} })) {
+function mock(factory = request => ({ ...request, ok:true, result:{worktrees:[]}, _meta:{runtimeId:'abcd-1234'} }), mac = false) {
   let meta = fixture();
+  if (mac) meta.transports = [{kind: "unix", endpoint: "/profile/o-14-abcd.sock"}];
   const calls = [], pipes = [];
   const metadata = () => Buffer.from(JSON.stringify(meta));
   const io = { openSync:()=>1, closeSync(){}, fstatSync:()=>({isFile:()=>true, size:metadata().length}),
-    readSync:(fd,buf)=>metadata().copy(buf) };
+    readSync:(fd,buf)=>metadata().copy(buf),
+    lstatSync:p=>({isDirectory:()=>p==="/profile",isSocket:()=>p==="/profile/o-14-abcd.sock",uid:501,mode:0o700}) };
   const net = {createConnection(target) {
     pipes.push(target);
     const socket = new EventEmitter();
@@ -27,10 +30,10 @@ function mock(factory = request => ({ ...request, ok:true, result:{worktrees:[]}
     return socket;
   }};
   const module = {exports:{}};
-  const deps = {'node:path':path.win32, 'node:fs':io, 'node:net':net, 'node:crypto':{randomUUID:()=> 'request'},
+  const deps = {'node:path':mac ? path.posix : path.win32, 'node:fs':io, 'node:net':net, 'node:crypto':{...require('node:crypto'),randomUUID:()=> 'request'},
     './metadata.cjs':{safePath:()=>true,localAbsolute:()=>true}};
   vm.runInNewContext(source, { module, require:m => { if (!deps[m]) throw Error(m); return deps[m]; },
-    Buffer, process:{platform:'win32',execPath:'C:\\Orca\\Orca.exe',env:{ORCA_USER_DATA_PATH:'C:\\profile'}},
+    Buffer, process:{platform:mac ? "darwin" : "win32",execPath:mac ? "/Applications/Orca.app/Contents/Frameworks/Orca Helper.app/Contents/MacOS/Orca Helper" : 'C:\\Orca\\Orca.exe',getuid:()=>501,env:{ORCA_USER_DATA_PATH:mac ? "/profile" : 'C:\\profile'}},
     setTimeout, clearTimeout });
   return { connect:module.exports.connectLocal, calls, pipes, change: next=>{ meta=next; } };
 }
@@ -73,4 +76,14 @@ test('Bot proof returns identity only, never summaries supplied by a host', asyn
   }}));
   const proof=await (await h.connect(async()=>true)).read('agent.show',{id:'orca_session_id:test'});
   assert.equal(JSON.stringify(proof),JSON.stringify({kind:'chat',orcaSessionId:'test',places:[{hostId:'local',worktreeId:'folder:test',paneKey:'pane'}]}));
+});
+test('macOS packaged helper exchanges the same fenced RPC over its Unix socket', async () => {
+  const h = mock(undefined, true);
+  const c = await h.connect(async write => !write);
+  assert.equal((await c.read('worktree.ps')).worktrees.length, 0);
+  assert.deepEqual(h.pipes, ['/profile/o-14-abcd.sock']);
+  await assert.rejects(c.read('agentActivity.setRead', {}));
+  h.change({...fixture(), transports:[{kind:'unix',endpoint:'/another/o-14-abcd.sock'}]});
+  await assert.rejects(c.read('worktree.ps'));
+  assert.equal(h.pipes.length, 1);
 });

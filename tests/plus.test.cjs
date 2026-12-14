@@ -6,7 +6,7 @@ const {collect}=require('../src/plus/metadata.cjs');
 const {focusBot,packagedCli}=require('../src/plus/navigation.cjs');
 const uid=i=>'abba0000-0000-4000-8000-'+String(i).padStart(12,'0');
 function data(t){
- const profile=fs.mkdtempSync(path.join(os.tmpdir(),'deck-plus-')),botRoot=path.join(profile,'bots'),dir=path.join(botRoot,'desk');
+ const profile=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'deck-plus-'))),botRoot=path.join(profile,'bots'),dir=path.join(botRoot,'desk');
  fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'bot.json'),JSON.stringify({id:uid(1)}));
  const db=new DatabaseSync(path.join(profile,'agent-session-domain.db'));
  t.after(()=>{db.close();fs.rmSync(profile,{recursive:true,force:true})});

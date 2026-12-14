@@ -6,7 +6,7 @@ const { registerHooks } = require('node:module');
 const { createLocalRuntime } = require('../src/plus/local-runtime.cjs');
 const { recordProof, key } = require('../src/plus/ordinary-chats.cjs');
 function journal(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'deck-ordinary-'));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'deck-ordinary-')));
   const old = process.env.ORCA_USER_DATA_PATH; process.env.ORCA_USER_DATA_PATH = dir;
   const db = new DatabaseSync(path.join(dir,'agent-session-domain.db'));
   db.exec('CREATE TABLE agent_session_records(session_id TEXT PRIMARY KEY, record_json TEXT NOT NULL)');
