@@ -79,9 +79,12 @@ export function createDeckWorker(createAdapter: (orca: OrcaWorkerApi) => PlusDec
       if (!disposed) orca.panels.post("deck.changed", snapshot);
       return snapshot;
     }
+    let pairedGeneration = 0;
     async function refresh(): Promise<Snapshot> {
+      const generation = pairedGeneration;
       try {
         const inventory = await adapter.inventory(snapshot, outcomes);
+        if (disposed || generation !== pairedGeneration) return snapshot;
         const rowsById = new Map(inventory.sessions.map(row => [row.id, row]));
         for (const id of outcomes.keys()) if (!rowsById.has(id)) outcomes.delete(id);
         for (const [id, turn] of pending) {
@@ -95,6 +98,7 @@ export function createDeckWorker(createAdapter: (orca: OrcaWorkerApi) => PlusDec
         snapshot = { ...inventory, sessions: inventory.sessions.map(withReview),
           hostApiOnly: adapter.hostApiOnly, checkedAt: Date.now(), error: null };
       } catch (error) {
+        if (disposed || generation !== pairedGeneration) return snapshot;
         snapshot = {
           ...snapshot,
           sessions: snapshot.sessions.map((row) => ({ ...row, needsReview: false, reviewTurn: undefined, createdAt: undefined, lastMessageAt: undefined, status: "offline" })),
@@ -106,12 +110,22 @@ export function createDeckWorker(createAdapter: (orca: OrcaWorkerApi) => PlusDec
       }
       return publish();
     }
-    let opening: { id: string; controller: AbortController } | null = null;
+    let opening: { id: string; controller: AbortController; remote: boolean } | null = null;
+    const isPairedRow = (row: Session | undefined) => row?.hostId?.startsWith("runtime:") === true;
     orca.panels.handle("deck.paired", ({ paired, refresh: force }) => {
       const changed = typeof paired === "boolean" && adapter.setPaired?.(paired, scheduleRefresh);
-      if (changed && !paired) {
-        snapshot = { ...snapshot, sessions: snapshot.sessions.filter(row => !row.hostId?.startsWith("runtime:")) };
-        if ("offlineDevices" in snapshot) delete snapshot.offlineDevices;
+      if (changed) {
+        pairedGeneration++;
+        if (!paired) {
+          if (opening?.remote) opening.controller.abort();
+          const sessions = snapshot.sessions.filter(row => !isPairedRow(row));
+          const localIds = new Set(sessions.map(row => row.id));
+          snapshot = { ...snapshot, sessions,
+            relations: snapshot.relations?.filter(r => localIds.has(r.from) && localIds.has(r.to)),
+            warnings: [], coverage: undefined };
+          if ("offlineDevices" in snapshot) delete snapshot.offlineDevices;
+          void publish();
+        }
       }
       return serial(() => (changed || force || !snapshot.checkedAt ? refresh() : Promise.resolve(snapshot)));
     });
@@ -156,7 +170,8 @@ export function createDeckWorker(createAdapter: (orca: OrcaWorkerApi) => PlusDec
           message: "Navigation is already pending; no duplicate request sent.",
         };
       opening?.controller.abort();
-      const request = { id, controller: new AbortController() };
+      const generation = pairedGeneration;
+      const request = { id, controller: new AbortController(), remote: isPairedRow(snapshot.sessions.find(row => row.id === id)) };
       opening = request;
       const cancel = () => request.controller.abort();
       signal.addEventListener("abort", cancel, { once: true });
@@ -165,7 +180,8 @@ export function createDeckWorker(createAdapter: (orca: OrcaWorkerApi) => PlusDec
       try {
         const fresh = await serial(refresh);
         const row = fresh.sessions.find((candidate) => candidate.id === id);
-        if (navigationSignal.aborted || disposed)
+        request.remote ||= isPairedRow(row);
+        if (navigationSignal.aborted || disposed || (request.remote && generation !== pairedGeneration))
           return { ok: false, exact: false, message: "Navigation cancelled before switching." };
         if (!row || row.status === "offline" || fresh.error)
           return {

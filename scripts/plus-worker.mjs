@@ -65,12 +65,42 @@ change('      const c = counts(snapshot.sessions);',
   '      c.waiting += snapshot.sessions.filter(row => row.status !== "waiting" && "botNeedsYou" in row && row.botNeedsYou === true).length;');
 change('              : c.error\n                ? "danger"\n                : c.working\n                  ? "accent"\n                  : "neutral",',
   '              : c.working\n                ? "accent"\n                : "neutral",');
+change("    async function refresh(): Promise<Snapshot> {",
+  "    let pairedGeneration = 0;\n" +
+  "    async function refresh(): Promise<Snapshot> {\n" +
+  "      const generation = pairedGeneration;");
+change("        const inventory = await adapter.inventory(snapshot, outcomes);",
+  "        const inventory = await adapter.inventory(snapshot, outcomes);\n" +
+  "        if (disposed || generation !== pairedGeneration) return snapshot;");
+change("      } catch (error) {\n        snapshot = {",
+  "      } catch (error) {\n" +
+  "        if (disposed || generation !== pairedGeneration) return snapshot;\n" +
+  "        snapshot = {");
+change("    let opening: { id: string; controller: AbortController } | null = null;",
+  "    let opening: { id: string; controller: AbortController; remote: boolean } | null = null;");
+change("      const request = { id, controller: new AbortController() };",
+  "      const generation = pairedGeneration;\n" +
+  "      const request = { id, controller: new AbortController(), remote: isPairedRow(snapshot.sessions.find(row => row.id === id)) };");
+change('        if (navigationSignal.aborted || disposed)\n          return { ok: false, exact: false, message: "Navigation cancelled before switching." };',
+  '        request.remote ||= isPairedRow(row);\n' +
+  '        if (navigationSignal.aborted || disposed || (request.remote && generation !== pairedGeneration))\n' +
+  '          return { ok: false, exact: false, message: "Navigation cancelled before switching." };');
 change('    orca.panels.handle("deck.get", ({ refresh: force }) =>',
-  `    orca.panels.handle("deck.paired", ({ paired, refresh: force }) => {
+  `    const isPairedRow = (row: Session | undefined) => row?.hostId?.startsWith("runtime:") === true;
+    orca.panels.handle("deck.paired", ({ paired, refresh: force }) => {
       const changed = typeof paired === "boolean" && adapter.setPaired?.(paired, scheduleRefresh);
-      if (changed && !paired) {
-        snapshot = { ...snapshot, sessions: snapshot.sessions.filter(row => !row.hostId?.startsWith("runtime:")) };
-        if ("offlineDevices" in snapshot) delete snapshot.offlineDevices;
+      if (changed) {
+        pairedGeneration++;
+        if (!paired) {
+          if (opening?.remote) opening.controller.abort();
+          const sessions = snapshot.sessions.filter(row => !isPairedRow(row));
+          const localIds = new Set(sessions.map(row => row.id));
+          snapshot = { ...snapshot, sessions,
+            relations: snapshot.relations?.filter(r => localIds.has(r.from) && localIds.has(r.to)),
+            warnings: [], coverage: undefined };
+          if ("offlineDevices" in snapshot) delete snapshot.offlineDevices;
+          void publish();
+        }
       }
       return serial(() => (changed || force || !snapshot.checkedAt ? refresh() : Promise.resolve(snapshot)));
     });

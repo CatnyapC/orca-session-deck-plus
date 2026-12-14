@@ -198,3 +198,32 @@ test('disabled inventory performs no paired work and discards a late response ac
   assert.equal(calls, 2);
   assert.equal(changes, 0);
 });
+
+test('disposing during active-window read prevents a later layout lookup', async () => {
+  const f = await fixture();
+  const calls = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const request = f.paired.active(folder, [f.rows[0]], async (method, ...args) => {
+    calls.push(method);
+    await gate;
+    return f.read(method, ...args);
+  });
+  f.paired.dispose();
+  release();
+  await assert.rejects(request, { name: 'AbortError' });
+  assert.deepEqual(calls, ['window.list']);
+});
+
+test('never confirm an exact selection if the remote Bot changes while revealing', async () => {
+  for (const agents of [[], [agent, { ...agent, orcaSessionId: uid(8), paneKey: 'structured-agent-session-' + uid(8) + ':pane' }]]) {
+    const f = await fixture();
+    const result = await f.paired.open(f.rows[0], async (method, ...args) => {
+      const value = await f.read(method, ...args);
+      if (method === 'terminal.reveal') f.home = { ...home, agents };
+      return value;
+    });
+    assert.equal(result.exact, false);
+    assert.equal(f.writes.length, 1);
+  }
+});

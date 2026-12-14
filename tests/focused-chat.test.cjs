@@ -10,8 +10,8 @@ async function navigate(mode) {
   const remote = 'folder:' + uid(1);
   const host = { id: uid(2), name: 'Laptop', runtimeId: uid(3), pairingRevision: 1 };
   const paired = ['paired', 'ambiguous', 'transient', 'colliding', 'swapped', 'revoked', 'cache-only', 'unfocused'].includes(mode);
-  const folder = mode === 'folder' || mode === 'colliding';
-  const id = mode === 'colliding' ? remote : folder ? 'folder:sample' : 'work-b';
+  const folder = ['folder', 'colliding', 'disabled-collision', 'turned-off-collision'].includes(mode);
+  const id = ['colliding', 'disabled-collision', 'turned-off-collision'].includes(mode) ? remote : folder ? 'folder:sample' : 'work-b';
   const selector = folder ? id : 'identity:b';
   const workspace = (worktreeId, key) => ({
     worktreeId, hostId: 'local', displayName: 'Sample', identity: { key }, agents: [],
@@ -41,6 +41,7 @@ async function navigate(mode) {
       case 'window.list': {
         // The window can lag behind the plugin context in either direction.
         if (mode === 'transient' && clock < 500) return { windows: [] };
+        if (mode === 'folder') throw Error('Legacy host has no window.list');
         const activeWorkspace = requested && clock >= 7500
           ? { hostId: 'local', workspaceKey: folder ? id : 'worktree:' + id }
           : { hostId: 'runtime:' + (mode === 'swapped' ? uid(8) : host.id), workspaceKey: remote };
@@ -89,7 +90,7 @@ async function navigate(mode) {
       return true;
     },
     focused: async () => {
-      if (!requested || clock < 7000) return paired || mode === 'disabled' ? remote : 'identity:a';
+      if (!requested || clock < 7000) return paired || ['disabled', 'disabled-collision', 'turned-off-collision'].includes(mode) ? remote : 'identity:a';
       if (mode === 'cancel') controller.abort();
       if (mode === 'late') clock += 3000;
       if (mode === 'never') return undefined;
@@ -97,11 +98,12 @@ async function navigate(mode) {
       return selector;
     },
   });
-  if (paired) runtime.setPaired(true, () => {});
+  if (paired || mode === 'turned-off-collision') runtime.setPaired(true, () => {});
   const { sessions } = await runtime.inventory();
   assert.equal(sessions.length, 3);
   await new Promise(resolve => setImmediate(resolve));
   if (mode === 'revoked') host.pairingRevision++;
+  if (mode === 'turned-off-collision') runtime.setPaired(false, () => {});
   const row = sessions.find(r => r.sessionId === 'second');
   assert.equal(row.status, 'unknown');
   assert.equal(row.unread, null);
@@ -124,6 +126,6 @@ test('return from a paired Bot without a cached layout, even when local and remo
   for (const mode of ['paired', 'transient'])
     assert.deepEqual(await navigate(mode), { exact: true, effects: ['switch', 'activate'] }, mode);
   assert.deepEqual(await navigate('colliding'), { exact: true, effects: ['folder', 'activate'] });
-  for (const mode of ['disabled', 'ambiguous', 'swapped', 'revoked', 'cache-only', 'unfocused'])
+  for (const mode of ['disabled', 'disabled-collision', 'turned-off-collision', 'ambiguous', 'swapped', 'revoked', 'cache-only', 'unfocused'])
     assert.deepEqual(await navigate(mode), { exact: false, effects: [] }, mode);
 });

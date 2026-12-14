@@ -57,7 +57,15 @@ function createPairedBots({ authorize: allowed, changed, focused, statusOf, curr
   const entries = new Map();
   let next = 0, busy = false, error;
   const lifetime = new AbortController();
-  const authorize = async write => await allowed(write) && !lifetime.signal.aborted;
+  const live = () => lifetime.signal.throwIfAborted();
+  const authorize = async write => !lifetime.signal.aborted && await allowed(write) && !lifetime.signal.aborted;
+  async function desktopRead(read, method, params, timeout) {
+    live();
+    const result = await read(method, params, timeout, lifetime.signal);
+    live();
+    return result;
+  }
+  const readWindow = read => focusedWindow((...args) => desktopRead(read, ...args));
   async function hosts() {
     if (!await authorize(false)) throw Error();
     api ??= desktop();
@@ -80,10 +88,12 @@ function createPairedBots({ authorize: allowed, changed, focused, statusOf, curr
     };
   }
   async function load(host, read) {
+    live();
     const call = reader(host);
     const [ps, { bots }, { snapshots }] = await Promise.all([
-      call('worktree.ps', { limit: 10000 }), call('bots.list'), read('layout.getRemoteSnapshots', {}, 3000)
+      call('worktree.ps', { limit: 10000 }), call('bots.list'), desktopRead(read, 'layout.getRemoteSnapshots', {}, 3000)
     ]);
+    live();
     const rows = [];
     const counts = new Map();
     for (const w of ps.worktrees) {
@@ -114,7 +124,7 @@ function createPairedBots({ authorize: allowed, changed, focused, statusOf, curr
     return { rows: rows.filter(r => counts.get(r.sessionId) === 1), warning: ps.truncated && host.name + ': Bot list incomplete.' };
   }
   async function refresh(read) {
-    if (busy || Date.now() < next) return;
+    if (lifetime.signal.aborted || busy || Date.now() < next) return;
     busy = true;
     try {
       const list = await hosts();
@@ -126,11 +136,16 @@ function createPairedBots({ authorize: allowed, changed, focused, statusOf, curr
         }
       }
       await Promise.all(list.map(async host => {
-        try { entries.set(host.id, { ...host, ...await load(host, read) }); }
-        catch { entries.set(host.id, { ...host, rows: [], offline: host.name }); }
-        changed?.();
+        let entry;
+        try { entry = { ...host, ...await load(host, read) }; }
+        catch { entry = { ...host, rows: [], offline: host.name }; }
+        if (!lifetime.signal.aborted) {
+          entries.set(host.id, entry);
+          changed?.();
+        }
       }));
     } catch {
+      if (lifetime.signal.aborted) return;
       error = 'Paired computers unavailable.';
       entries.clear();
       changed?.();
@@ -141,9 +156,9 @@ function createPairedBots({ authorize: allowed, changed, focused, statusOf, curr
     lifetime.signal.throwIfAborted();
     const row = one(sessions.filter(r => r.workspaceId === workspaceId));
     if (!row?.onlyChat || row.status === 'offline') return null;
-    const window = await focusedWindow(read);
+    const window = await readWindow(read);
     if (window?.hostId !== row.hostId || window.workspaceKey !== workspaceId) return null;
-    const { snapshots } = await read('layout.getRemoteSnapshots', {}, 2000);
+    const { snapshots } = await desktopRead(read, 'layout.getRemoteSnapshots', {}, 2000);
     const w = snapshots[row.hostId.slice(8)]?.workspaces?.[workspaceId];
     if (w?.worktree !== workspaceId || w.activeTabId !== row.tabId) return null;
     const tab = one(w.tabs);
@@ -151,10 +166,10 @@ function createPairedBots({ authorize: allowed, changed, focused, statusOf, curr
       tab.sessionId === row.sessionId ? row.id : null;
   }
   return {
-    dispose() { lifetime.abort(); changed = null; },
+    dispose() { lifetime.abort(); entries.clear(); error = null; changed = null; },
     active,
     async workspace(id, local, read) {
-      const window = await focusedWindow(read);
+      const window = await readWindow(read);
       if (!window) return window;
       const { hostId, workspaceKey } = window;
       if (hostId === 'local') {
@@ -172,6 +187,7 @@ function createPairedBots({ authorize: allowed, changed, focused, statusOf, curr
       return JSON.stringify([hostId, id]);
     },
     merge(data, read) {
+      if (lifetime.signal.aborted) return;
       void refresh(read);
       if (error) data.warnings.push(error);
       for (const { rows, warning, offline } of entries.values()) {
@@ -210,9 +226,9 @@ function createPairedBots({ authorize: allowed, changed, focused, statusOf, curr
         const host = await resolve(row);
         if (!host || signal?.aborted) return fail;
         const fresh = (await load(host, read)).rows.find(r => r.id === row.id);
-        if (!fresh || !await focusedWindow(read) || !await resolve(fresh) || lifetime.signal.aborted || signal?.aborted) return fail;
+        if (!fresh || !await readWindow(read) || !await resolve(fresh) || lifetime.signal.aborted || signal?.aborted) return fail;
         // Reveal on this desktop. A remote focus request would switch the other computer.
-        const { reveal } = await read('terminal.reveal', {
+        const { reveal } = await desktopRead(read, 'terminal.reveal', {
           executionHostId: fresh.hostId, worktreeId: fresh.workspaceId, tabId: fresh.tabId
         }, 3000);
         if (!reveal?.navigated || reveal.executionHostId !== fresh.hostId ||
@@ -221,8 +237,15 @@ function createPairedBots({ authorize: allowed, changed, focused, statusOf, curr
           await pause(signal);
           if (signal?.aborted || lifetime.signal.aborted) return fail;
           if (await active(fresh.workspaceId, [fresh], read) === fresh.id &&
-              await focused(signal) === fresh.workspaceId && await resolve(fresh) && !signal?.aborted)
-            return { ok: true, exact: true, message: 'Selected ' + fresh.remoteLabel + ' · ' + fresh.title };
+              await focused(signal) === fresh.workspaceId && !signal?.aborted) {
+            const currentHost = await resolve(fresh);
+            if (!currentHost || signal?.aborted) return fail;
+            const current = (await load(currentHost, read)).rows.find(r => r.id === fresh.id);
+            if (!current?.onlyChat || signal?.aborted ||
+                await active(current.workspaceId, [current], read) !== current.id ||
+                await focused(signal) !== current.workspaceId || !await resolve(current) || signal?.aborted) break;
+            return { ok: true, exact: true, message: 'Selected ' + current.remoteLabel + ' · ' + current.title };
+          }
         }
         return { ok: false, exact: false, message: 'Chat selection unconfirmed. Check the Orca sidebar for “' + fresh.title + '”.' };
       } catch { /* Do not expose transport errors to the panel. */ }
@@ -230,4 +253,4 @@ function createPairedBots({ authorize: allowed, changed, focused, statusOf, curr
     }
   };
 }
-module.exports = { createPairedBots };
+module.exports = { createPairedBots, focusedWindow };

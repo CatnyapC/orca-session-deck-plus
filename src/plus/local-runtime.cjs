@@ -172,7 +172,7 @@ function createLocalRuntime(connect, timing = {}) {
     if (signal?.aborted) finish();
   }));
   // Wait for the panel’s saved preference before contacting any paired computer.
-  let paired;
+  let paired, pairedWasEnabled = false;
   async function connection() {
     if (connect) return connect();
     return connectLocal(timing.authorize);
@@ -184,6 +184,7 @@ function createLocalRuntime(connect, timing = {}) {
         paired.dispose();
         paired = null;
       } else {
+        pairedWasEnabled = true;
         paired = require('./paired-bots.cjs').createPairedBots({ ...timing, statusOf, currentId, pause, changed });
       }
       return true;
@@ -345,7 +346,8 @@ function createLocalRuntime(connect, timing = {}) {
     },
     async open(row, signal, clickedAt) {
       const { metadata, read: call } = await connection();
-      const read = (method, params, timeout) => call(method, params, timeout, signal);
+      const read = (method, params, timeout, lifetime) => call(method, params, timeout,
+        signal && lifetime ? AbortSignal.any([signal, lifetime]) : signal ?? lifetime);
       if (row.terminalPane) return { ok: false, exact: false, message: 'This terminal pane has no verified current terminal handle; no chat was opened.' };
       if (paired && row.hostId?.startsWith('runtime:')) return paired.open(row, read, signal);
       const cancelled = () => signal?.aborted === true;
@@ -399,6 +401,18 @@ function createLocalRuntime(connect, timing = {}) {
           const local = matchingWorkspaces(ps, id).filter(w => w.hostId === 'local');
           checkWindow ||= id.startsWith('folder:');
           if (paired && checkWindow) return paired.workspace(id, local, read);
+          if (checkWindow) {
+            // A local-only preference doesn't change which host owns the desktop
+            // window. A colliding workspace key alone cannot prove local focus.
+            try {
+              const window = await require('./paired-bots.cjs').focusedWindow(read);
+              if (!window || window.hostId !== 'local' || window.workspaceKey !== id) return undefined;
+            } catch {
+              // Older local-only hosts can lack window.list. Never fall back
+              // during a run known to have had pairing enabled.
+              if (pairedWasEnabled) return undefined;
+            }
+          }
           return local.length === 1 ? local[0].worktreeId : undefined;
         }
         const active = ps.worktrees.filter(workspace => workspace.isActive);

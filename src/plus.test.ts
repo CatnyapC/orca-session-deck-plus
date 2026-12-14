@@ -63,3 +63,47 @@ test("Plus binds native identities and honors navigation capability revocation",
   assert.equal((await adapter.open(second.sessions[0],signal,101)).ok,false);
   assert.equal(opens,1);
 });
+
+test("turning off paired hosts cannot republish a stale mixed inventory", async () => {
+  let release!: () => void;
+  let started!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const entering = new Promise<void>(resolve => { started = resolve; });
+  let reads = 0, enabled = false;
+  const remote: Session = { source: "orca", id: "remote", workspaceId: "folder:remote",
+    workspace: "Remote", title: "Remote", hostId: "runtime:paired", provider: "codex",
+    sessionId: "chat", terminalId: null, status: "working", stateChangedAt: 1, unread: null };
+  const panels = new Map<string, (data: any) => Promise<Snapshot>>();
+  const published: Snapshot[] = [];
+  const statuses: string[] = [];
+  const fakeOrca = {
+    grantedCapabilities: [], settings: {},
+    panels: { handle: (key: string, fn: (data: any) => Promise<Snapshot>) => panels.set(key, fn),
+      post: (_key: string, value: Snapshot) => published.push(value) },
+    host: { call: async (_key: string, data: { text: string }) => statuses.push(data.text) },
+    commands: { register() {} }, events: { on: () => ({ dispose() {} }) }, log() {},
+  } as unknown as OrcaWorkerApi;
+  const worker = createDeckWorker(() => ({
+    setPaired(value) { const changed = value !== enabled; enabled = value; return changed; },
+    async inventory() {
+      if (++reads !== 1) throw new Error("follow-up local refresh failed");
+      const stale = { sessions: [remote], warnings: ["Paired fixture"], focusedWorkspaceId: null,
+        offlineDevices: ["Remote"] };
+      started();
+      await gate;
+      return stale;
+    },
+    async open() { throw new Error("Unexpected open"); },
+  }));
+  worker.activate(fakeOrca);
+  try {
+    const old = panels.get("deck.paired")!({ paired: true, refresh: true });
+    await entering;
+    const disabled = panels.get("deck.paired")!({ paired: false, refresh: true });
+    release();
+    const values = [await old, await disabled, ...published];
+    assert.equal(values.some(value => value.sessions.length > 0 || "offlineDevices" in value), false);
+    assert.equal(statuses.some(text => text.includes("1 working")), false);
+    assert.equal(enabled, false);
+  } finally { release(); worker.deactivate(); }
+});
