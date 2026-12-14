@@ -65,7 +65,7 @@ async function navigate(mode) {
       return true;
     },
     focused: async () => {
-      if (!requested || clock < 7000) return ['paired', 'ambiguous'].includes(mode) ? 'remote' : 'identity:a';
+      if (!requested || clock < 7000) return ['paired', 'ambiguous', 'disabled'].includes(mode) ? 'remote' : 'identity:a';
       if (mode === 'cancel') controller.abort();
       if (mode === 'late') clock += 3000;
       if (mode === 'never') return undefined;
@@ -73,6 +73,7 @@ async function navigate(mode) {
       return selector;
     },
   });
+  if (mode === 'paired' || mode === 'ambiguous') runtime.setPaired(true, () => {});
   const { sessions } = await runtime.inventory();
   assert.equal(sessions.length, 3);
   const row = sessions.find(r => r.sessionId === 'second');
@@ -86,6 +87,7 @@ async function navigate(mode) {
 test('unknown same-title chats: wait for desktop focus beyond six seconds despite stale per-host active bits', async () => {
   assert.deepEqual(await navigate('git'), { exact: true, effects: ['switch', 'activate'] });
   assert.deepEqual(await navigate('paired'), { exact: true, effects: ['switch', 'activate'] });
+  assert.deepEqual(await navigate('disabled'), { exact: false, effects: [] });
   assert.deepEqual(await navigate('ambiguous'), { exact: false, effects: [] });
   assert.deepEqual(await navigate('folder'), { exact: true, effects: ['folder', 'activate'] });
 });

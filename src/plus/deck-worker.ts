@@ -107,6 +107,14 @@ export function createDeckWorker(createAdapter: (orca: OrcaWorkerApi) => PlusDec
       return publish();
     }
     let opening: { id: string; controller: AbortController } | null = null;
+    orca.panels.handle("deck.paired", ({ paired, refresh: force }) => {
+      const changed = typeof paired === "boolean" && adapter.setPaired?.(paired, scheduleRefresh);
+      if (changed && !paired) {
+        snapshot = { ...snapshot, sessions: snapshot.sessions.filter(row => !row.hostId?.startsWith("runtime:")) };
+        if ("offlineDevices" in snapshot) delete snapshot.offlineDevices;
+      }
+      return serial(() => (changed || force || !snapshot.checkedAt ? refresh() : Promise.resolve(snapshot)));
+    });
     orca.panels.handle("deck.get", ({ refresh: force }) =>
       serial(() => (force || !snapshot.checkedAt ? refresh() : Promise.resolve(snapshot))),
     );
@@ -259,11 +267,11 @@ export function createDeckWorker(createAdapter: (orca: OrcaWorkerApi) => PlusDec
       }));
     }
     // Repair missed events/closed tabs. This is not a UI clock timer.
-    adapter.onRemoteChange?.(scheduleRefresh);
     const interval = setInterval(scheduleRefresh, 30_000);
     scheduleRefresh();
     stop = () => {
       disposed = true;
+      adapter.setPaired?.(false, scheduleRefresh);
       opening?.controller.abort();
       clearInterval(interval);
       if (timer) clearTimeout(timer);

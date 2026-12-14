@@ -40,6 +40,7 @@ const row = { id:'fixture-bot',botHome:true,botHomeChat:true,botName:'Fixture',t
           return {src:png};
         }
         if(name === 'deck.open') {window.opened=input.id;window.postFixture(window.fixture);return {ok:true};}
+        if(name === 'deck.paired') window.paired = input.paired;
         if(name === 'deck.active') return {id:null};
         return window.fixture;
       },on:(_,callback)=>{window.postFixture=callback;return {dispose(){}};}}};
@@ -53,13 +54,44 @@ const row = { id:'fixture-bot',botHome:true,botHomeChat:true,botName:'Fixture',t
     assert.equal(staticImages,0);
     assert.ok(missingLocal > 0);
     await page.evaluate(()=> {
-      const remote = { ...window.fixture.sessions[0], hostId:'runtime:paired', id:'remote' };
+      const remote = { ...window.fixture.sessions[0], hostId:'runtime:paired', remoteLabel:'[Laptop] Fixture', id:'remote' };
       window.fixture.sessions.push(remote, { ...remote, id:'remote-side', sessionId:'other' },
         { ...remote, id:'no-image', botAvatarKey:undefined });
       window.postFixture(window.fixture);
     });
     await page.waitForFunction(()=>document.querySelectorAll('#bot-deck img').length === 3);
     assert.deepEqual(await page.evaluate(()=>window.avatarIds),[row.id,'remote']);
+    await page.evaluate(() => {
+      fixture.offlineDevices = ['Tablet'];
+      fixture.warnings = ['Local warning'];
+      postFixture(fixture);
+    });
+    await page.click('#settings-toggle');
+    const paired = page.locator('#paired'), alerts = page.locator('#offline-notices');
+    const height = () => page.locator('#offline-alert').evaluate(n => n.offsetHeight);
+    assert.equal(await page.evaluate(() => window.paired), true);
+    assert.equal(await alerts.isChecked(), false);
+    assert.equal(await height(), 0);
+    assert.equal(await page.locator('#inventory-notes').textContent(), 'Local warning');
+    await alerts.check();
+    assert.ok(await height() > 0);
+    assert.match(await page.locator('#offline-alert').textContent(), /Tablet/);
+    await paired.uncheck();
+    await page.evaluate(() => postFixture(fixture));
+    assert.equal(await page.evaluate(() => window.paired), false);
+    assert.equal(await alerts.isDisabled(), true);
+    assert.equal(await height(), 0);
+    assert.equal(await page.locator('#bot-deck button').count(), 1);
+    assert.equal(await page.locator('#inventory-count').textContent(), '1 / 1 sessions');
+    await page.reload();
+    await page.click('#settings-toggle');
+    assert.equal(await paired.isChecked(), false);
+    assert.equal(await alerts.isChecked(), true);
+    assert.equal(await page.evaluate(() => window.paired), false);
+    await paired.check();
+    assert.equal(await page.evaluate(() => window.paired), true);
+    await alerts.uncheck();
+    await page.click('#settings-toggle');
     await page.evaluate(()=> {
       window.fixture.sessions = window.fixture.sessions.map(r=>({...r,status:'offline'}));
       window.postFixture(window.fixture);

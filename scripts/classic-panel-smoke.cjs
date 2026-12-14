@@ -156,7 +156,7 @@ const avatarPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC
     await page.locator('[aria-current="true"]').waitFor({ state: 'detached' });
     assert.equal(await page.locator('#inventory-count').textContent(), '5 / 5 sessions');
     assert.deepEqual(await page.locator('#filters input, #filters select').evaluateAll(nodes => nodes.map(node => node.id)),
-      ['layout', 'sort', 'show-names', 'show-connections', 'state', 'completed',
+      ['layout', 'sort', 'show-names', 'show-connections', 'paired', 'offline-notices', 'state', 'completed',
         'hide-inactive-bots', 'hide-paused-bots', 'hide-sleeping-workers', 'search']);
     const settingsBox = await page.locator('#settings-options').boundingBox();
     const searchBox = await page.locator('#search').boundingBox();
@@ -252,7 +252,7 @@ const avatarPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC
     await settings.click();
     await page.locator('#show-connections').check();
     const botFilters = page.getByRole('group', { name: 'Filters' });
-    assert.deepEqual(await page.locator('#settings-options fieldset legend').allTextContents(), ['Display', 'Filters']);
+    assert.deepEqual(await page.locator('#settings-options fieldset legend').allTextContents(), ['Display', 'Paired computers', 'Filters']);
     for (const [label, affected] of [
       ['Hide paused bots', 'owner'], ['Hide inactive worker workspaces', 'read'],
     ]) {

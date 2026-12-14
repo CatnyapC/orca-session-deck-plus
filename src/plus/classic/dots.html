@@ -36,6 +36,11 @@
           <label><input id="show-connections" type="checkbox" checked> Show connections</label>
         </fieldset>
         <fieldset class="settings-group">
+          <legend>Paired computers</legend>
+          <label><input id="paired" type="checkbox" checked> Show paired Bot chats</label>
+          <label><input id="offline-notices" type="checkbox"> Show offline device alerts</label>
+        </fieldset>
+        <fieldset class="settings-group">
           <legend>Filters</legend>
           <label>State <select id="state">
             <option value="all">All</option><option value="working">Working</option><option value="waiting">Waiting</option>
@@ -55,6 +60,7 @@
       <input id="search" type="search" aria-label="Find sessions" placeholder="Find sessions">
     </form>
     <div id="session-scroll">
+      <p id="offline-alert" role="status" hidden></p>
       <main id="board">
         <svg id="links" aria-hidden="true"></svg>
         <section id="bots" aria-label="Bot sessions" hidden>

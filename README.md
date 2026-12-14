@@ -13,6 +13,8 @@
 
 限时范围不显示缺少可信时间的会话，选 **All** 可找回。**Working、Waiting、Needs You** 不受时间限制；**Hidden** 只保留这些例外。**State**、搜索、隐藏已暂停 Bot 与非活动 worker 仍各自生效。**Hide inactive bots** 额外按已验证的 Bot 和关联任务判断整组是否不活跃，不能绕过逐条时间筛选。
 
+齿轮设置里的 **Paired computers** 默认开启 **Show paired Bot chats**。关闭后只显示本机会话，停止远端查询与重试。**Show offline device alerts** 默认关闭，只控制提示，不影响自动重连。
+
 ## 自行安装
 
 完整模式面向 **Windows 桌面 Orca 1.4.297 或更高**。在 [Plus Releases](https://github.com/Moyf/orca-session-deck-plus/releases) 选择明确的版本，按 Orca 提示审核权限，启用后打开右侧 **Session Deck Plus**。预览源码可以单独克隆，在该目录执行 `orca plugin dev load . --json`；请不要复用他人的确认指纹。正式发布后也可以用 `orca plugin install Moyf/orca-session-deck-plus@<版本标签>` 安装对应 release。

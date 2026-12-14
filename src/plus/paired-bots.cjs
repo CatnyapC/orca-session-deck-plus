@@ -42,14 +42,18 @@ function portrait(host, bot) {
     bot.folderWorkspaceId, bot.id, version])).digest('hex');
 }
 
-function createPairedBots({ authorize, focused, statusOf, currentId, pause, api }) {
+function createPairedBots({ authorize: allowed, changed, focused, statusOf, currentId, pause, api }) {
   const avatars = createBotAvatarCache();
   const entries = new Map();
-  let changed, next = 0, busy = false, error;
+  let next = 0, busy = false, error;
+  const lifetime = new AbortController();
+  const authorize = async write => await allowed(write) && !lifetime.signal.aborted;
   async function hosts() {
     if (!await authorize(false)) throw Error();
     api ??= desktop();
-    return (await api.list()).filter(h => uuid(h.id) && uuid(h.runtimeId) && Number.isSafeInteger(h.pairingRevision))
+    const list = await api.list();
+    lifetime.signal.throwIfAborted();
+    return list.filter(h => uuid(h.id) && uuid(h.runtimeId) && Number.isSafeInteger(h.pairingRevision))
       .map(({ id, name, runtimeId, pairingRevision }) => ({ id, name: clean(name) || id, runtimeId, pairingRevision }));
   }
   async function resolve(row) {
@@ -61,7 +65,7 @@ function createPairedBots({ authorize, focused, statusOf, currentId, pause, api 
     return async (method, params = {}) => {
       if (!await authorize(false)) throw Error();
       const frame = await rpc.call(method, params);
-      if (frame._meta.runtimeId !== host.runtimeId) throw Error();
+      if (lifetime.signal.aborted || frame._meta.runtimeId !== host.runtimeId) throw Error();
       return frame.result;
     };
   }
@@ -113,7 +117,7 @@ function createPairedBots({ authorize, focused, statusOf, currentId, pause, api 
       }
       await Promise.all(list.map(async host => {
         try { entries.set(host.id, { ...host, ...await load(host, read) }); }
-        catch { entries.set(host.id, { ...host, rows: [], warning: host.name + ': offline or unavailable. Retrying automatically.' }); }
+        catch { entries.set(host.id, { ...host, rows: [], offline: host.name }); }
         changed?.();
       }));
     } catch {
@@ -123,6 +127,7 @@ function createPairedBots({ authorize, focused, statusOf, currentId, pause, api 
     } finally { busy = false; next = Date.now() + 12000; }
   }
   async function active(workspaceId, sessions, read) {
+    lifetime.signal.throwIfAborted();
     const matches = sessions.filter(r => r.workspaceId === workspaceId);
     if (new Set(matches.map(r => r.hostId)).size !== 1) return null;
     const { snapshots } = await read('layout.getRemoteSnapshots', {}, 2000);
@@ -133,12 +138,13 @@ function createPairedBots({ authorize, focused, statusOf, currentId, pause, api 
     return tab && one(matches.filter(r => r.tabId === tab.id && r.sessionId === tab.sessionId && r.status !== 'offline'))?.id;
   }
   return {
-    subscribe(callback) { changed = callback; },
+    dispose() { lifetime.abort(); changed = null; },
     active,
     merge(data, read) {
       void refresh(read);
       if (error) data.warnings.push(error);
-      for (const { rows, warning } of entries.values()) {
+      for (const { rows, warning, offline } of entries.values()) {
+        if (offline) (data.offlineDevices ??= []).push(offline);
         if (warning) data.warnings.push(warning);
         data.sessions.push(...rows);
         const homes = new Set(rows.map(r => r.workspaceId)).size;
@@ -158,14 +164,14 @@ function createPairedBots({ authorize, focused, statusOf, currentId, pause, api 
         return bot?.id === row.botId && portrait(host, bot) === row.botAvatarKey ? bot : null;
       };
       const bot = await current();
-      if (!bot) return null;
+      if (!bot || lifetime.signal.aborted) return null;
       const builtin = mascot(bot);
       if (builtin) return api.mascot(builtin);
       const src = await avatars(row.botAvatarKey, async () => {
         const image = await call('bots.avatar.read', { botId: row.botId });
         return await current() ? image : null;
       });
-      return await resolve(row) ? src : null;
+      return !lifetime.signal.aborted && await resolve(row) ? src : null;
     },
     async open(row, read, signal) {
       const fail = { ok: false, exact: false, message: 'Remote Bot unavailable or selection unconfirmed. Refresh and retry.' };
@@ -173,14 +179,14 @@ function createPairedBots({ authorize, focused, statusOf, currentId, pause, api 
         const host = await resolve(row);
         if (!host || signal?.aborted) return fail;
         const fresh = (await load(host, read)).rows.find(r => r.id === row.id);
-        if (!fresh || !await resolve(fresh) || signal?.aborted) return fail;
+        if (!fresh || !await resolve(fresh) || lifetime.signal.aborted || signal?.aborted) return fail;
         // Reveal on this desktop. A remote focus request would switch the other computer.
         const { reveal } = await read('terminal.reveal', {
           executionHostId: fresh.hostId, worktreeId: fresh.workspaceId, tabId: fresh.tabId
         }, 3000);
         if (!reveal?.navigated || reveal.executionHostId !== fresh.hostId ||
             reveal.worktreeId !== fresh.workspaceId || reveal.tabId !== fresh.tabId) return fail;
-        for (let i = 0; i < 24 && !signal?.aborted; i++) {
+        for (let i = 0; i < 24 && !lifetime.signal.aborted && !signal?.aborted; i++) {
           await pause(signal);
           if (await active(fresh.workspaceId, [fresh], read) === fresh.id &&
               await focused(signal) === fresh.workspaceId && await resolve(fresh) && !signal?.aborted)

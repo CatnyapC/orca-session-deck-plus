@@ -20,11 +20,22 @@ function replaceOne(text, old, replacement) {
   return text.replace(old, () => replacement);
 }
 function render(name, source) {
-  if (name === 'dots.html') return replaceOne(source.replaceAll('Session Deck', 'Session Deck Plus'),
-    'Time range for completed sessions and inactive bots',
-    'Per session: last message, then status or creation time. No time? Choose All. Working, Waiting and Needs You bypass time limits.');
+  if (name === 'dots.html') {
+    source = replaceOne(source, '          <legend>Filters</legend>',
+      `          <legend>Paired computers</legend>
+          <label><input id="paired" type="checkbox" checked> Show paired Bot chats</label>
+          <label><input id="offline-notices" type="checkbox"> Show offline device alerts</label>
+        </fieldset>
+        <fieldset class="settings-group">
+          <legend>Filters</legend>`);
+    source = replaceOne(source, '      <main id="board">', '      <p id="offline-alert" role="status" hidden></p>\n      <main id="board">');
+    return replaceOne(source.replaceAll('Session Deck', 'Session Deck Plus'),
+      'Time range for completed sessions and inactive bots',
+      'Per session: last message, then status or creation time. No time? Choose All. Working, Waiting and Needs You bypass time limits.');
+  }
   if (name === 'dots.css') return replaceOne(source, '.light-button { --light:',
     '.light-button { user-select: none; --light:') +
+    '\n#offline-alert { margin: 0 0 6px; color: var(--orca-muted-foreground, GrayText); }' +
     '\n.session-name[data-origin] { text-align: left; line-height: 14px; }\n' +
     '.session-name[data-origin]::before { content: attr(data-origin); display: block; font-size: 10px; opacity: .8; overflow: hidden; text-overflow: ellipsis; }\n';
   if (name === 'bot-layout.ts') {
@@ -57,6 +68,31 @@ function render(name, source) {
   }
   if (name === 'inventory-view.ts') return replaceOne(source, 'Local open / observed sessions; excludes saved Bot history.', 'Local sessions and paired Bot chats. Saved history excluded.');
   if (name !== 'dots.ts') return source;
+  source = replaceOne(source, 'const filters = element("filters", "form");',
+    `const filters = element("filters", "form");
+const paired = element("paired", "input");
+const offlineNotices = element("offline-notices", "input");
+const offlineAlert = element("offline-alert", "p");`);
+  source = replaceOne(source, '  board.dataset.layout = layout.value;',
+    `  offlineNotices.disabled = !paired.checked;
+  if (snapshot && !paired.checked && (snapshot.offlineDevices?.length || snapshot.sessions.some(row => row.hostId?.startsWith("runtime:")))) {
+    snapshot = { ...snapshot, sessions: snapshot.sessions.filter(row => !row.hostId?.startsWith("runtime:")), offlineDevices: [] };
+  }
+  const offline = offlineNotices.checked && !snapshot?.error ? snapshot?.offlineDevices : null;
+  offlineAlert.textContent = offline?.length ? offline.join(", ") + ": offline or unavailable. Retrying automatically." : "";
+  offlineAlert.hidden = !offlineAlert.textContent;
+  board.dataset.layout = layout.value;`);
+  source = replaceOne(source, '    const value = await orca.plugin.request("deck.get", { refresh: force });',
+    '    const value = await orca.plugin.request("deck.paired", { refresh: force, paired: paired.checked });');
+  source = replaceOne(source, '  const saved = readControls(JSON.parse(localStorage.getItem(preferencesKey) || "null"));',
+    `  const controls = JSON.parse(localStorage.getItem(preferencesKey) || "null");
+  paired.checked = controls?.paired !== false;
+  offlineNotices.checked = controls?.offlineNotices === true;
+  const saved = readControls(controls);`);
+  source = replaceOne(source, '    showNames: showNames.checked, showConnections: showConnections.checked,',
+    '    paired: paired.checked, offlineNotices: offlineNotices.checked,\n    showNames: showNames.checked, showConnections: showConnections.checked,');
+  source = replaceOne(source, 'refresh.addEventListener("click", () => {',
+    'paired.addEventListener("change", () => void readDeck(true));\nrefresh.addEventListener("click", () => {');
   source = 'import { automaticAvatar, reconcileAvatars } from "./automatic-avatar";\n' + source;
   source = replaceOne(source, '  const ids = new Set(rows.map(row => row.id));',
     '  reconcileAvatars(rows.filter(row => botIds.has(row.id)));\n  const ids = new Set(rows.map(row => row.id));');

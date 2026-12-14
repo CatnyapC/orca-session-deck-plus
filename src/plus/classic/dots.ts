@@ -21,6 +21,9 @@ const tooltip = element("tooltip", "div");
 const notice = element("notice", "p");
 const feedback = element("feedback", "p");
 const filters = element("filters", "form");
+const paired = element("paired", "input");
+const offlineNotices = element("offline-notices", "input");
+const offlineAlert = element("offline-alert", "p");
 const settingsToggle = element("settings-toggle", "button");
 const settingsOptions = element("settings-options", "div");
 const sessionScroll = element("session-scroll", "div");
@@ -224,6 +227,13 @@ function createLight(row: Session): Light {
 }
 
 function render() {
+  offlineNotices.disabled = !paired.checked;
+  if (snapshot && !paired.checked && (snapshot.offlineDevices?.length || snapshot.sessions.some(row => row.hostId?.startsWith("runtime:")))) {
+    snapshot = { ...snapshot, sessions: snapshot.sessions.filter(row => !row.hostId?.startsWith("runtime:")), offlineDevices: [] };
+  }
+  const offline = offlineNotices.checked && !snapshot?.error ? snapshot?.offlineDevices : null;
+  offlineAlert.textContent = offline?.length ? offline.join(", ") + ": offline or unavailable. Retrying automatically." : "";
+  offlineAlert.hidden = !offlineAlert.textContent;
   board.dataset.layout = layout.value;
   deck.classList.toggle("hide-names", !showNames.checked);
   botDeck.classList.toggle("hide-names", !showNames.checked);
@@ -368,7 +378,7 @@ async function readDeck(force: boolean) {
   }
   let refreshed = false;
   try {
-    const value = await orca.plugin.request("deck.get", { refresh: force });
+    const value = await orca.plugin.request("deck.paired", { refresh: force, paired: paired.checked });
     if (revision === requestedAt) apply(value);
     refreshed = !value.error;
   } catch (error) {
@@ -394,7 +404,10 @@ function setSettingsOpen(open: boolean) {
 settingsToggle.addEventListener("click", () => setSettingsOpen(settingsOptions.hasAttribute("hidden")));
 const preferencesKey = "session-deck.controls.v1";
 try {
-  const saved = readControls(JSON.parse(localStorage.getItem(preferencesKey) || "null"));
+  const controls = JSON.parse(localStorage.getItem(preferencesKey) || "null");
+  paired.checked = controls?.paired !== false;
+  offlineNotices.checked = controls?.offlineNotices === true;
+  const saved = readControls(controls);
   state.value = saved.state; completed.value = saved.completed; layout.value = saved.layout; sort.value = saved.sort;
   showNames.checked = saved.showNames; showConnections.checked = saved.showConnections;
   hideInactiveBots.checked = saved.hideInactiveBots;
@@ -403,11 +416,13 @@ try {
 } catch { /* Defaults remain usable when local storage is unavailable. */ }
 filters.addEventListener("input", () => {
   try { localStorage.setItem(preferencesKey, JSON.stringify({ state: state.value, completed: completed.value, layout: layout.value, sort: sort.value,
+    paired: paired.checked, offlineNotices: offlineNotices.checked,
     showNames: showNames.checked, showConnections: showConnections.checked,
     hideInactiveBots: hideInactiveBots.checked, hidePausedBots: hidePausedBots.checked,
     hideSleepingWorkers: hideSleepingWorkers.checked })); } catch { /* No new storage capability. */ }
   render();
 });
+paired.addEventListener("change", () => void readDeck(true));
 refresh.addEventListener("click", () => {
   hideTooltip();
   void readBotLayout().then(value => { botLayout = value; render(); });

@@ -50,15 +50,17 @@ async function fixture(options = {}) {
   const data = inventory();
   f.rows = data.sessions.slice(1);
   f.warnings = data.warnings;
+  f.offlineDevices = data.offlineDevices;
   return f;
 }
 
 test('local first, offline host isolated, only Bot metadata reaches the panel', async () => {
-  const { rows, warnings } = await fixture({ offline: other.id });
+  const { rows, warnings, offlineDevices } = await fixture({ offline: other.id });
   assert.equal(rows.length, 1);
   assert.equal(rows[0].remoteLabel, '[Laptop] Helper');
   assert.equal(rows[0].title, 'Topic');
-  assert.match(warnings[0], /^PC: offline/);
+  assert.deepEqual(offlineDevices, ['PC']);
+  assert.deepEqual(warnings, []);
   assert.ok(!JSON.stringify({ rows, warnings }).includes('private'));
 });
 
@@ -104,4 +106,62 @@ test('portrait bytes require matching owner, revision and pairing', async () => 
   assert.equal(await f.paired.avatar(f.rows[0]), null);
   f.hosts = [];
   assert.equal(await f.paired.avatar(f.rows[0]), null);
+});
+
+test('Windows uses only the paired client bundled beside Orca.exe', async () => {
+  const path = require('node:path').win32;
+  const root = 'C:\\Program Files\\Orca\\resources\\app.asar.unpacked\\out';
+  const store = path.join(root, 'shared/remote-runtime/host-store/runtime-environment-store');
+  const module = { exports: {} }, files = [];
+  const deps = {
+    "./bot-avatar.cjs": require("../src/plus/bot-avatar.cjs"),
+    'node:path': path,
+    './metadata.cjs': { safePath: file => files.push(file), uuid: () => true },
+    [store + '-execution.js']: { environmentStoreRunsInline: () => true },
+    [store + '.js']: { listEnvironments: async () => [] },
+    [path.join(root, 'cli/runtime/client.js')]: { RuntimeClient: class {} },
+  };
+  const source = require('node:fs').readFileSync(require.resolve('../src/plus/paired-bots.cjs'), 'utf8');
+  require('node:vm').runInNewContext(source, {
+    module, AbortController, require: name => deps[name] || require(name),
+    process: { platform: 'win32', execPath: 'C:\\Program Files\\Orca\\Orca.exe', env: {} }
+  });
+  const paired = module.exports.createPairedBots({ authorize: async () => true });
+  paired.merge({ warnings: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(files, [store + '-execution.js', store + '.js', path.join(root, 'cli/runtime/client.js')]);
+});
+
+test('disabled inventory performs no paired work and discards a late response across re-enable', async () => {
+  let calls = 0, changes = 0, release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const api = { list: async () => ++calls === 1 ? blocked : [], client() { calls++; } };
+  const runtime = require('../src/plus/local-runtime.cjs').createLocalRuntime(async () => ({
+    metadata: { runtimeId: uid(9) },
+    read: async method => {
+      if (method === 'layout.getRemoteSnapshots') calls++;
+      return { worktrees: [], snapshots: [], bots: [] };
+    }
+  }), { api, authorize: async () => true });
+  const changed = () => changes++;
+  const check = async () => {
+    const data = await runtime.inventory();
+    assert.deepEqual(data.sessions, []);
+    assert.equal(data.offlineDevices, undefined);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await check();
+  assert.equal(calls, 0);
+  runtime.setPaired(true, changed);
+  await check();
+  runtime.setPaired(false, changed);
+  await check();
+  assert.equal(await runtime.avatar({ hostId: 'runtime:' + host.id }), null);
+  assert.equal(calls, 1);
+  runtime.setPaired(true, changed);
+  await check();
+  release([host]);
+  await check();
+  assert.equal(calls, 2);
+  assert.equal(changes, 0);
 });

@@ -171,13 +171,23 @@ function createLocalRuntime(connect, timing = {}) {
     signal?.addEventListener('abort', finish, { once: true });
     if (signal?.aborted) finish();
   }));
-  const paired = connect ? null : require('./paired-bots.cjs').createPairedBots({ ...timing, statusOf, currentId, pause });
+  // Wait for the panel’s saved preference before contacting any paired computer.
+  let paired;
   async function connection() {
     if (connect) return connect();
     return connectLocal(timing.authorize);
   }
   return {
-    onRemoteChange: paired?.subscribe,
+    setPaired(enabled, changed) {
+      if (enabled === !!paired) return false;
+      if (!enabled) {
+        paired.dispose();
+        paired = null;
+      } else {
+        paired = require('./paired-bots.cjs').createPairedBots({ ...timing, statusOf, currentId, pause, changed });
+      }
+      return true;
+    },
     async activeSession(workspaceId, sessions) {
       if (!workspaceId) return null;
       const { metadata, read } = await connection();
@@ -386,6 +396,7 @@ function createLocalRuntime(connect, timing = {}) {
           if (!id) return null;
           const local = matchingWorkspaces(ps, id);
           if (local.length) return local.length === 1 ? local[0].worktreeId : undefined;
+          if (!paired) return undefined;
           // A paired origin is absent from local ps. It can never confirm a local target.
           const { snapshots } = await read('layout.getRemoteSnapshots', {}, 2000);
           const hosts = Object.keys(snapshots).filter(h => snapshots[h].workspaces?.[id]?.worktree === id);

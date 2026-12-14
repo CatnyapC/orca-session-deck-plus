@@ -6,7 +6,7 @@ import { createLocalRuntime, type LocalRuntime } from "./local-runtime.cjs";
 
 export interface PlusDeckAdapter extends DeckAdapter {
   open(row: Session, signal: AbortSignal, clickedAt?: number): Promise<Navigation>;
-  onRemoteChange?(callback: () => void): void;
+  setPaired?(enabled: boolean, changed: () => void): boolean;
   avatar?(row: Session): Promise<string | null>;
 }
 export function createPlusAdapter(orca: OrcaWorkerApi, overrides: { runtime?: LocalRuntime } = {}): PlusDeckAdapter {
@@ -25,7 +25,7 @@ export function createPlusAdapter(orca: OrcaWorkerApi, overrides: { runtime?: Lo
   };
   const terminal = createDirectoryAdapter(orca);
   return {
-    onRemoteChange: native.onRemoteChange,
+    setPaired: native.setPaired,
     async inventory() {
       requireRead();
       const data = await native.inventory();

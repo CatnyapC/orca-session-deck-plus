@@ -127,5 +127,6 @@ header:has(#refresh[data-state="failed"]) #refresh-status { color: var(--orca-de
 
 #search-slot { flex: 1 1 100%; min-width: 0; }
 
+#offline-alert { margin: 0 0 6px; color: var(--orca-muted-foreground, GrayText); }
 .session-name[data-origin] { text-align: left; line-height: 14px; }
 .session-name[data-origin]::before { content: attr(data-origin); display: block; font-size: 10px; opacity: .8; overflow: hidden; text-overflow: ellipsis; }
